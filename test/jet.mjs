@@ -1,4 +1,4 @@
-// Як-130 в браузере: полоса -> разбег -> отрыв -> полёт (снаружи и из кабины) -> кольца -> катапульта.
+// Як-130 в браузере: полоса -> разбег -> отрыв -> полёт (снаружи и из кабины) -> кольца -> удар (катапульты нет).
 // Запуск: node test/jet.mjs <папка>
 import { createRequire } from 'node:module'; import fs from 'node:fs';
 const { chromium } = createRequire('/home/feduk/.npm/_npx/e41f203b7505f1fb/node_modules/')('playwright'); const S = process.argv[2] || 'shots'; fs.mkdirSync(S, { recursive: true });
@@ -22,7 +22,7 @@ await p.evaluate(() => { document.getElementById('bmenu').click(); }); await p.w
 console.log('rings', await p.evaluate(() => window.__jet().rings.map((r) => `${r.X},${r.Y},${r.Z}:h${Math.round(window.__game().h(r.X, r.Y))}`).join(' ')));
 await p.evaluate(() => window.__tick(17, {})); await p.waitForTimeout(2500); await p.screenshot({ path: `${S}/j_ring.png` }); console.log('dbg', JSON.stringify(await p.evaluate(() => { const j = window.__jet().jet, G = window.__game(); return { cam: G.cam, gam: +j.gamma.toFixed(3), phi: +j.phi.toFixed(2), f: j.f.map((v) => +v.toFixed(2)), u: j.u.map((v) => +v.toFixed(2)) }; })));
 console.log('race', await p.evaluate(() => document.getElementById('jring').innerText.replace(/\n/g, ' ')), await p.evaluate(() => document.getElementById('markd').textContent));
-// катапульта: пике в воду
+// удар: пике в воду -- разрушение
 await p.evaluate(() => window.__tick(12, { sin: true })); await p.waitForTimeout(12000); console.log('crash', JSON.stringify(await st()), await p.evaluate(() => document.getElementById('toast').textContent)); await p.screenshot({ path: `${S}/j_eject.png` });
 await p.evaluate(() => window.__tick(7, {})); await p.waitForTimeout(2500); console.log('result', await p.evaluate(() => !document.getElementById('result').hidden && document.getElementById('rh').textContent + ' / ' + document.getElementById('rs').textContent));
 // посадка: на глиссаде в 3 км от торца, автоматика выпускает шасси и держит 270 км/ч

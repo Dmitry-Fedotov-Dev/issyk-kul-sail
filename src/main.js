@@ -180,7 +180,7 @@ $('menu').addEventListener('click', (e) => { if (G && G.ready) return; const b =
   e.preventDefault(); e.stopImmediatePropagation(); for (const o of document.querySelectorAll('#menu .wait')) o.classList.remove('wait'); b.classList.add('wait'); waitBtn = b; }, true);
 
 function applyPreset() {
-  const p = PRESETS[G.preset]; G.wind.set(p); G.waves.setFromWind(p.speed, p.dir * DEG, p.fetch); G.water.setWaves(G.waves);
+  const p = PRESETS[G.preset]; G.wind.set(p); G.waves.setFromWind(p.speed, p.dir * DEG, p.fetch, p.steep || 1); G.water.setWaves(G.waves);
   // небо и свет под погоду
   const k = p.sky; ENV.uCover.value = k.cover; ENV.uCirrus.value = k.cirrus; ENV.uStorm.value = k.storm; ENV.uCloudScale.value = k.scale; ENV.uSunI.value = k.sun;
   ENV.uHor.value.set(...k.hor); scene.fog.color.setRGB(...k.hor); sunL.intensity = 3.1 * k.sun; hemi.intensity = 1.9 * (1 - 0.35 * k.storm);
@@ -641,9 +641,12 @@ function loop(now) {
   // адаптивное разрешение -- ДО отрисовки: смена размера очищает холст, после неё был бы пустой кадр
   fpsT += dt; fpsN++; if (fpsT > 2) { const fps = fpsN / fpsT; fpsT = 0; fpsN = 0; qHold--;
     if (qMode !== 'auto') { /* человек выбрал сам -- не трогаем ни ступень, ни разрешение */ }
-    else if (fps < 34 && qHold <= 0) { qHold = 2; // после смены ступени даём кадрам устояться
-      if (quality > 0) setQuality(quality - 1, true); else if (pixelRatio > PR_MIN) { pixelRatio = Math.max(PR_MIN, pixelRatio * 0.86); resize(); } }
-    else if (fps > 57 && pixelRatio < PR_MAX && ++G.slow > 4) { G.slow = 0; pixelRatio = Math.min(PR_MAX, pixelRatio * 1.1); resize(); } }
+    // без «мёртвой зоны»: раньше при 35-56 к/с не делалось ничего, и на плотном экране самолёт так и летел на 40.
+    // Ниже 50 -- упрощаем; разрешение, на котором уже не тянуло, запоминаем и выше него не поднимаем (иначе качели:
+    // разрешение подрастает, кадры тают, сброс -- и снова по кругу)
+    else if (fps < 50 && qHold <= 0) { qHold = 2; // после смены ступени даём кадрам устояться
+      if (quality > 0) setQuality(quality - 1, true); else if (pixelRatio > PR_MIN) { G.prCap = pixelRatio * 0.97; pixelRatio = Math.max(PR_MIN, pixelRatio * 0.86); resize(); } }
+    else if (fps > 58 && pixelRatio < Math.min(PR_MAX, G.prCap || PR_MAX) && ++G.slow > 4) { G.slow = 0; pixelRatio = Math.min(PR_MAX, G.prCap || PR_MAX, pixelRatio * 1.1); resize(); } }
   if (post) { // где солнце на экране и насколько оно «в кадре»
     // матрицы камеры -- этого кадра (иначе солнце на экране «отстаёт» на кадр и уезжает при поворотах)
     camera.updateMatrixWorld(); tmpV.copy(camera.position).addScaledVector(SUN, 1e5).project(camera); camera.getWorldDirection(sunDir); const f = sunDir.dot(SUN), sx = tmpV.x * 0.5 + 0.5, sy = tmpV.y * 0.5 + 0.5;
@@ -911,5 +914,5 @@ function updateHud(dt, b, sp) {
   if (h !== hintKey) { hintKey = h; const el = $('hint'); el.hidden = !h; el.textContent = h; el.className = 'hud' + (alert ? ' alert' : ''); }
 }
 
-window.__setQ = (q) => setQuality(q); window.__wx = (id, clock) => { if (id) { G.preset = id; applyPreset(); } if (clock !== undefined) { G.clock = clock; dayCycle(0); } }; /* для автотестов: погода и время */ window.__spy = () => SPY; window.__para = () => PG; window.__jet = () => JM; window.__heli = () => HM; window.__foot = () => FT; window.__footKey = () => footKey(); window.__gfx = () => ({ renderer, scene, camera, post, sunL, ENV }); window.__game = () => { if (G) G.__X = X; return G; }; window.__tick = (sec, inp) => { Object.assign(input, inp || {}); for (let i = 0; i < sec * 60; i++) tick(1 / 60); }; // для автотестов
+window.__setQ = (q) => setQuality(q); window.__wx = (id, clock) => { if (id) { G.preset = id; applyPreset(); } if (clock !== undefined) { G.clock = clock; dayCycle(0); } }; /* для автотестов: погода и время */ window.__spy = () => SPY; window.__para = () => PG; window.__jet = () => JM; window.__heli = () => HM; window.__foot = () => FT; window.__footKey = () => footKey(); window.__gfx = () => ({ renderer, scene, camera, post, refl, sunL, ENV }); window.__game = () => { if (G) G.__X = X; return G; }; window.__tick = (sec, inp) => { Object.assign(input, inp || {}); for (let i = 0; i < sec * 60; i++) tick(1 / 60); }; // для автотестов
 init().catch((e) => { $('loadmsg').textContent = 'Не удалось запустить: ' + e.message; console.error(e); });

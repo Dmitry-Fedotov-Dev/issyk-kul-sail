@@ -21,3 +21,14 @@ test('в землю без шасси -- катастрофа, на полосу
 test('заход без рук: автомат выравнивания -- мягкое касание', () => {
   const j = new Jet(); j.reset(0, 0, 160, 0, 'air', 80); j.gear = true; j.f = [0, 0.9986, -0.053]; for (let i = 0; i < 120 * 60 && j.mode === 'air'; i++) j.step(1 / 120, { Vset: 74 }, () => 10, () => true);
   assert.equal(j.mode, 'ground'); assert.ok(j.touch.vz > -2, 'касание ' + j.touch.vz); });
+test('без катапульты: пологое касание без шасси на ровном -- скольжение на брюхе до остановки', () => {
+  const j = new Jet(); j.reset(0, 0, 14, 0, 'air', 80); j.gear = false; j.f = [0, 0.9995, -0.03]; for (let i = 0; i < 120 * 20 && j.mode === 'air'; i++) j.step(1 / 120, {}, flat);
+  assert.equal(j.mode, 'slide', 'режим ' + j.mode); assert.equal(j.gear, false); run(j, 30, {}); assert.equal(j.mode, 'slide'); assert.equal(j.V, 0, 'остановился'); assert.ok(j.slideK.stopT > 0);
+  assert.ok(Math.hypot(j.X, j.Y) > 200 && Math.hypot(j.X, j.Y) < 1500, 'пробел ' + Math.hypot(j.X, j.Y)); });
+test('приводнение: полого и медленно -- на воде; быстро или в крене -- разрушение', () => {
+  const wet = () => -20, a = new Jet(); a.reset(0, 0, 3, 0, 'air', 70); a.gear = false; a.f = [0, 0.9998, -0.02]; for (let i = 0; i < 120 * 10 && a.mode === 'air'; i++) a.step(1 / 120, { Vset: 70 }, wet);
+  assert.equal(a.mode, 'slide'); assert.ok(a.slideK.water);
+  const b = new Jet(); b.reset(0, 0, 30, 0, 'air', 200); b.gear = false; b.f = [0, 0.97, -0.24]; for (let i = 0; i < 120 * 10 && b.mode === 'air'; i++) b.step(1 / 120, {}, wet); assert.equal(b.mode, 'crash'); assert.ok(b.crash.water); });
+test('скольжение в склон -- удар', () => {
+  const hill = (X, Y) => (Y > 300 ? 10 + (Y - 300) * 0.6 : 10), j = new Jet(); j.reset(0, 0, 14, 0, 'air', 80); j.gear = false; j.f = [0, 0.9995, -0.03];
+  for (let i = 0; i < 120 * 30 && j.mode !== 'crash' && !(j.slideK && j.slideK.stopT); i++) j.step(1 / 120, {}, hill); assert.equal(j.mode, 'crash'); assert.ok(j.crash.slope); });

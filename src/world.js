@@ -393,7 +393,7 @@ void main(){ vec3 N=normalize(vN); float h=vH;
   // PBR-фактура скал (вблизи, пока метр рисунка крупнее пикселя): слои породы по высоте, изломанные шумом, и сетка
   // трещин. Из этого рельефа -- нормаль (рельефное освещение по производным экрана, без лишних выборок), затенение
   // в трещинах (ambient occlusion) и цвет: светлые выветренные кромки, тёмные сколы, ржавые потёки
-  float rkM=clamp(smoothstep(0.22,0.5,sl)*smoothstep(60.,300.,h)+crag*1.4,0.,1.)*(1.-snowM), kP=rkM*(1.-smoothstep(2.,10.,px));
+  float rkM=clamp(smoothstep(0.22,0.5,sl)*smoothstep(60.,300.,h)+crag*1.4,0.,1.)*(1.-snowM), kP=rkM*(1.-smoothstep(1.5,6.,px))*mt; // только в горах и вблизи: на плотном экране это заметная доля кадра
   float cav=0.;
   if(kP>0.01){ vec2 q=vP.xz; float y=vP.y, w1=vnoise(q*0.045+y*0.02);
     float band=fract(y*0.075+w1*1.6), strata=smoothstep(0.0,0.18,band)*(1.-smoothstep(0.75,1.,band));               // ступени слоёв
@@ -633,13 +633,21 @@ vec3 kelvin(vec2 o){ if(uKelvin<0.7 || uTrailN<2.) return vec3(0.);
 void main(){ vec2 o=vO; float dist=length(vW-cameraPosition);
   float th=terrH(o), depth=-th, thick=vW.y-th; if(thick<0.01) discard;
   float att=smoothstep(0.2,5.,depth);
-  float g=gustS((o-uGustO)/uGustSize+0.5)*2.; vec2 gu=abs((o-uGustO)/uGustSize); g=mix(g,1.,smoothstep(0.42,0.5,max(gu.x,gu.y)));
+  float g=gustS((o-uGustO)/uGustSize+0.5)*2.; vec2 gu=abs((o-uGustO)/uGustSize);
+  // за картой порывов (квадрат ~2.5 км вокруг игрока) -- свои «кошачьи лапы» и штилевые пятна по шуму, бегущему с ветром:
+  // раньше там было ровное g=1, и с высоты квадрат карты читался на однородной воде
+  vec2 gw=o-uWindDir*uTime*uWind*0.6; float gf=0.6+0.8*(vnoise(gw*0.0011+3.1)*0.6+vnoise(gw*0.0037+7.7)*0.4);
+  g=mix(g,gf,smoothstep(0.30,0.5,max(gu.x,gu.y)));
   // размер пикселя на воде в метрах. У горизонта взгляд скользит по воде, и один пиксель накрывает сотни метров:
   // волна короче этого уже не видна как волна, а только рябит. Такие волны плавно убираем из нормали.
   float pxw=length(fwidth(o));
   vec2 sl=vec2(0.); float crest=0., hh=0.;
-  for(int i=0;i<${NWAVES};i++){ vec4 w=uWave[i]; float L=6.2832/w.z, ph=w.z*dot(w.xy,o)-sqrt(9.81*w.z)*uTime;
-    float f=att*(1.-smoothstep(L*180.,L*520.,dist))*clamp(L*3./pxw,0.,1.); float c=cos(ph), s=sin(ph);
+  // Вдали сумма десяти волн -- правильный повторяющийся узор (с высоты -- «сетка»). Там фазы и высоты волн плавно
+  // сбиваются шумом по месту: волны идут группами, рисунок не повторяется. У лодки (до ~200 м) -- как было: нормаль
+  // совпадает с геометрией и с физикой
+  float wk=smoothstep(180.,900.,dist), pn1=vnoise(o*0.0042+1.3)-0.5, pn2=vnoise(o*0.0019+5.9)-0.5;
+  for(int i=0;i<${NWAVES};i++){ vec4 w=uWave[i]; float fi=float(i), L=6.2832/w.z, ph=w.z*dot(w.xy,o)-sqrt(9.81*w.z)*uTime+wk*6.2832*(pn1*cos(fi*2.1)+pn2*sin(fi*1.3))*1.6;
+    float f=att*(1.-smoothstep(L*180.,L*520.,dist))*clamp(L*3./pxw,0.,1.)*(1.+wk*1.3*(pn1*sin(fi*1.7)-pn2*cos(fi*2.9))); float c=cos(ph), s=sin(ph);
     sl+=w.xy*(w.w*w.z*c*f); crest+=w.w*w.z*s*f; hh+=w.w*s*f; }
   // фактура: пять октав ряби, гребни вытянуты поперёк ветра и бегут по нему; в порыве рябь грубее
   float rip=clamp((uWind*g-0.6)/8.,0.08,1.25)*att; vec2 wd=uWindDir, wp=vec2(-wd.y,wd.x);

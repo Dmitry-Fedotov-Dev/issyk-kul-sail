@@ -5,7 +5,8 @@
 //   Пробел -- максимал, Shift -- малый газ и щитки. Шасси и скорость захода автоматика ставит сама у полосы.
 //   Телефон: джойстик -- ручка управления (вниз -- на себя), кнопка -- максимал.
 // Награды: петля Нестерова, бочка, 1000 км/ч, 8g, бреющий над водой, потолок, посадка «на три точки», кольца.
-// Земля по курсу -- «Вывод!» и пищалка; удар -- катапульта К-36: лётчик под куполом, самолёт -- в протокол.
+// Земля по курсу -- «Вывод!» и пищалка. Катапульты нет: удар решает всё сам -- пологое касание на ровном -- посадка
+// на брюхо или приводнение (скольжение с трением), крутое или быстрое -- разрушение: огненный шар, обломки, дым.
 import * as THREE from 'three';
 import { Jet, YAK } from './jet.js';
 import { makeJet } from './jetmodel.js';
@@ -25,11 +26,13 @@ body.jet #speed>b,body.jet #speed>small,body.jet #pos,body.jet #wear,body.jet #d
 
 export function makeJetMode(A) {
   const { G, scene, camera, $, store, toast, audio, TOUCH, input, ach, showGame, resetView, fmt } = A;
-  let on = false, built = false, J = null, M = null, P = null, prev = null, F = null, R = null, rwy = null, rings = [], chute = null, boom = null, trails = null, hz = null, hzc = null;
+  let on = false, built = false, J = null, M = null, P = null, prev = null, F = null, R = null, rwy = null, rings = [], boom = null, trails = null, hz = null, hzc = null;
   const v3 = new THREE.Vector3(), cpos = new THREE.Vector3(), clook = new THREE.Vector3(), cup = new THREE.Vector3(0, 1, 0), m4 = new THREE.Matrix4();
   const T3 = (a) => new THREE.Vector3(a[0], a[2], -a[1]); // мир (X восток, Y север, Z вверх) -> three
   const H = (x, y) => G.h(x, y);
-  const HG = (x, y) => { const m = G.hMesh ? G.hMesh(x, y) : null; return (m ?? G.h(x, y)) + (onRunway(x, y) ? 0.45 : 0); }; // земля под колёсами -- та, что нарисована
+  // земля под самолётом -- та, что нарисована: подробная сетка, ближняя, дальняя (она на 12 м ниже карты); в районе
+  // Хан-Тенгри -- его рельеф. Раньше вне подробной сетки бралась карта высот -- и удар случался в десятке метров над землёй
+  const HG = (x, y) => { const m = G.inKhan ? null : G.hVis ? G.hVis(x, y) : G.hMesh ? G.hMesh(x, y) : null; return (m ?? G.h(x, y)) + (onRunway(x, y) ? 0.45 : 0); };
 
   // ---- полоса: самая ровная прямая 1800 м у старого аэродрома, курс 130..190° ----
   function findRunway() { let best = null;
@@ -60,14 +63,15 @@ export function makeJetMode(A) {
     return pts; }
   function ringMesh() { const m = new THREE.Mesh(new THREE.TorusGeometry(38, 2.2, 8, 40), new THREE.MeshBasicMaterial({ color: 0xff8a2a, transparent: true, opacity: 0.9, fog: false })); scene.add(m); m.visible = false; return m; }
 
-  // ---- катапульта: купол с лётчиком; взрыв -- огненный шар и дым ----
-  function makeChute() { const g = new THREE.Group(), dome = new THREE.Mesh(new THREE.SphereGeometry(4, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2.2), new THREE.MeshStandardMaterial({ color: 0xff7a1a, side: THREE.DoubleSide, roughness: 0.8 }));
-    dome.position.y = 7; g.add(dome); const stripe = new THREE.Mesh(new THREE.SphereGeometry(4.02, 16, 3, 0, Math.PI * 2, 0.55, 0.3), new THREE.MeshStandardMaterial({ color: 0xffffff, side: THREE.DoubleSide })); stripe.position.y = 7; g.add(stripe);
-    const lm = new THREE.LineBasicMaterial({ color: 0x333333 }); for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2, ge = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0.9, 0), new THREE.Vector3(Math.cos(a) * 3.6, 7.6, Math.sin(a) * 3.6)]); g.add(new THREE.Line(ge, lm)); }
-    const pilot = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 0.9, 4, 8), new THREE.MeshStandardMaterial({ color: 0x4a5a3a })); pilot.position.y = 0.4; g.add(pilot);
-    const hel = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), new THREE.MeshStandardMaterial({ color: 0xeeeeee })); hel.position.y = 1.1; g.add(hel); g.visible = false; scene.add(g); return g; }
+  // ---- разрушение: огненный шар, обломки, дым; скольжение на брюхе -- пыль ----
   function makeBoom() { const m = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10), new THREE.MeshBasicMaterial({ color: 0xffa040, transparent: true, opacity: 0, depthWrite: false })); m.visible = false; scene.add(m);
-    const smoke = Array.from({ length: 10 }, () => { const s = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshLambertMaterial({ color: 0x55504a, transparent: true, opacity: 0, depthWrite: false })); s.visible = false; scene.add(s); return s; }); return { m, smoke, t: 0 }; }
+    const smoke = Array.from({ length: 16 }, () => { const s = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshLambertMaterial({ color: 0x3e3a36, transparent: true, opacity: 0, depthWrite: false })); s.visible = false; scene.add(s); return s; });
+    // обломки: куски обшивки, крыла, киля -- летят по баллистике, кувыркаются, отскакивают от земли и замирают
+    const dm = [0x8fa3b4, 0xa9bac7, 0x5f7488, 0x2b2f35].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.6, metalness: 0.3, side: THREE.DoubleSide }));
+    const debris = Array.from({ length: 18 }, (_, i) => { const d = new THREE.Mesh(i % 3 ? new THREE.BoxGeometry(0.4 + Math.random() * 1.6, 0.06 + Math.random() * 0.3, 0.3 + Math.random() * 1.2) : new THREE.ConeGeometry(0.4, 1.2, 5), dm[i % 4]); d.visible = false; d.castShadow = true; scene.add(d); d.userData.v = new THREE.Vector3(); d.userData.w = new THREE.Vector3(); return d; });
+    const dust = Array.from({ length: 24 }, () => { const s = new THREE.Mesh(new THREE.SphereGeometry(1, 7, 5), new THREE.MeshLambertMaterial({ color: 0xa8916e, transparent: true, opacity: 0, depthWrite: false })); s.visible = false; scene.add(s); s.userData.t = 9; return s; });
+    const fire = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 1.3, 0.35), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending })); fire.visible = false; scene.add(fire);
+    return { m, smoke, debris, dust, fire, t: 0, di: 0 }; }
   // ---- инверсионные следы с законцовок при большой перегрузке ----
   function makeTrails() { const N = 50, mk = () => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3)); const l = new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7, depthWrite: false })); l.frustumCulled = false; scene.add(l); return l; };
     return { L: mk(), R: mk(), N, n: 0, on: 0 }; }
@@ -79,15 +83,15 @@ export function makeJetMode(A) {
     J = new Jet(); M = makeJet(); scene.add(M.root); M.root.visible = false;
     rwy = findRunway(); rwy.mesh = runwayMesh(rwy); scene.add(rwy.mesh); rwy.mesh.visible = false;
     rings = course().map((p) => ({ ...p, m: ringMesh() }));
-    rings.forEach((r, i) => { const a = rings[i - 1] || r, b = rings[i + 1] || r; r.m.position.set(r.X, r.Z, -r.Y); r.m.lookAt(r.X + (b.X - a.X), r.Z + (b.Z - a.Z) * 0.5, -(r.Y + (b.Y - a.Y))); }); chute = makeChute(); boom = makeBoom(); trails = makeTrails();
+    rings.forEach((r, i) => { const a = rings[i - 1] || r, b = rings[i + 1] || r; r.m.position.set(r.X, r.Z, -r.Y); r.m.lookAt(r.X + (b.X - a.X), r.Z + (b.Z - a.Z) * 0.5, -(r.Y + (b.Y - a.Y))); }); boom = makeBoom(); trails = makeTrails();
     // «игрок» для главного цикла: свет и вода смотрят на G.player.b
     P = { id: 'jet', name: 'Вы', b: { X: 0, Y: 0, th: 0, speed: 0, base: 0, y: 0, tws: 0, vx: 0, vy: 0 }, model: { root: M.root, fp: M.fp }, wake: { pts: [], mesh: { visible: false }, reset() {}, update() {} }, time: 0, leg: 0 }; }
 
   function begin() { build(); if (!on) prev = G.player; on = true; for (const k in G.marks || {}) G.marks[k].visible = false;
     if (prev && prev.model && prev.model.root) prev.model.root.visible = false; if (prev && prev.wake && prev.wake.mesh) prev.wake.mesh.visible = false;
-    G.player = P; G.race = null; G.mode = 'jet'; M.root.visible = true; rwy.mesh.visible = true; chute.visible = false; boom.m.visible = false; for (const r of rings) r.m.visible = false;
+    G.player = P; G.race = null; G.mode = 'jet'; M.root.visible = true; rwy.mesh.visible = true; boom.m.visible = false; boom.fire.visible = false; for (const o of [...boom.smoke, ...boom.debris, ...boom.dust]) o.visible = false; for (const r of rings) r.m.visible = false;
     document.body.classList.add('jet'); document.body.classList.remove('motor', 'para'); $('jwrap').hidden = false; $('ts').textContent = 'максимал'; $('mark').hidden = true; $('result').hidden = true; $('brief').hidden = true;
-    F = { t: 0, loop: { s: 0, t: 0 }, roll: { a: 0, t: 0 }, lowT: 0, ended: false, ejT: -1, landT: 0, msg: {}, gearK: 1, apprMsg: false }; R = null; showGame(true); resetView(); G.cam = G.cam === 2 ? 0 : G.cam; trails.n = 0; }
+    F = { slide: null, t: 0, loop: { s: 0, t: 0 }, roll: { a: 0, t: 0 }, lowT: 0, ended: false, ejT: -1, landT: 0, msg: {}, gearK: 1, apprMsg: false }; R = null; showGame(true); resetView(); G.cam = G.cam === 2 ? 0 : G.cam; trails.n = 0; }
   // старт в воздухе над выбранным на карте местом: над сушей -- 450 м над рельефом, над водой -- 300 м, курс -- к озеру
   function startAt(at) { begin(); F.at = at; const X = at.X, Y = at.Y, th = Math.atan2(-X, -12000 - Y);
     J.reset(X, Y, Math.max(0, H(X, Y)) + (at.land ? 450 : 300), th, 'air', 190); J.gear = false; F.free = true; F.airT = 30; toast(`Як-130 над точкой: ${at.label || 'выбранное место'}`); }
@@ -100,7 +104,7 @@ export function makeJetMode(A) {
   function startRace() { begin(); const r0 = rings[0], r1 = rings[1], th = Math.atan2(r1.X - r0.X, r1.Y - r0.Y), X = r0.X - Math.sin(th) * 4500, Y = r0.Y - Math.cos(th) * 4500;
     J.reset(X, Y, 450, th, 'air', 185); J.gear = false; F.gearK = 0; R = { next: 0, t: 0, miss: 0, best: store.get('jetBest') };
     for (const r of rings) { r.m.visible = true; r.prev = undefined; r.m.material.color.setHex(0xff8a2a); r.m.material.opacity = 0.9; } toast('Пилотажная зона: пройдите 10 колец. Шестое — высоко, за ним — пике к воде'); }
-  function stop() { if (!on) return; on = false; M.root.visible = false; rwy.mesh.visible = false; chute.visible = false; boom.m.visible = false; for (const s of boom.smoke) s.visible = false; for (const r of rings) r.m.visible = false; trails.L.visible = trails.R.visible = false;
+  function stop() { if (!on) return; on = false; M.root.visible = false; rwy.mesh.visible = false; boom.m.visible = false; boom.fire.visible = false; for (const s of [...boom.smoke, ...boom.debris, ...boom.dust]) s.visible = false; for (const r of rings) r.m.visible = false; trails.L.visible = trails.R.visible = false;
     document.body.classList.remove('jet'); $('jwrap').hidden = true; camera.up.set(0, 1, 0); $('hint').hidden = true; $('mark').hidden = true; $('ts').textContent = 'шкот'; $('ragain').textContent = 'Ещё гонка'; audio.jet && audio.jet(0, 0, false); audio.airflow(0, 0, 0, false); if (prev) G.player = prev; R = null; F = null; }
 
   // ---- управление ----
@@ -131,12 +135,13 @@ export function makeJetMode(A) {
     const steps = Math.max(1, Math.ceil(dt / (1 / 120))); for (let i = 0; i < steps; i++) J.step(dt / steps, c, HG, onRunway);
     // шасси: автоматика -- выпущено на земле и на заходе у полосы, убрано после отрыва
     const gearWant = J.mode === 'ground' || (c.appr && J.V < 125) || (J.agl < 60 && J.vz < 2 && J.V < 100);
-    if (gearWant !== J.gear) { J.gear = gearWant; if (J.mode === 'air') toast(J.gear ? 'Шасси выпущено · автомат тяги 270 км/ч — заход' : 'Шасси убрано'); }
+    if (J.mode !== 'slide' && gearWant !== J.gear) { J.gear = gearWant; if (J.mode === 'air') toast(J.gear ? 'Шасси выпущено · автомат тяги 270 км/ч — заход' : 'Шасси убрано'); }
     F.gearK += ((J.gear ? 1 : 0) - F.gearK) * Math.min(1, dt * 1.2);
     if (J.liftoff) { J.liftoff = false; ach('jt_takeoff'); toast('Отрыв! Шасси уберётся само'); }
     if (J.mode === 'ground' && J.touch) { const t = J.touch; J.touch = null; F.landed = true; F.landVz = t.vz; if (t.rwy) { toast(-t.vz < 1.5 ? 'Касание — как по маслу!' : 'Касание. Тормозим'); } else toast('Сели на грунт — смело!'); }
     if (F.landed && J.mode === 'ground' && J.V < 1 && !F.ended) finish('land');
     if (J.mode === 'crash') { J.crash.t = 0; startCrash(); return; }
+    if (J.mode === 'slide') { if (!F.slide) startSlide(); slideTick(dt); }
     track(dt, c); if (R) raceTick(dt);
     const b = P.b; b.X = J.X; b.Y = J.Y; b.th = J.th; b.speed = J.V; b.base = J.Z; b.y = J.Z; }
 
@@ -156,22 +161,40 @@ export function makeJetMode(A) {
       else { R.miss++; toast(`Мимо кольца ${R.next + 1} на ${Math.round(d - 38)} м — разворот и ещё раз`); } }
     r.prev = s; }
 
-  function startCrash() { const c = J.crash; F.ejT = 0; chute.visible = true; chute.position.set(J.X, J.Z + 2, -J.Y); chute.userData.v = 28; chute.scale.setScalar(0.2);
-    boom.t = 0; boom.m.visible = true; boom.m.position.set(J.X, J.Z + 2, -J.Y); M.root.visible = false; trails.L.visible = trails.R.visible = false;
-    if (c.water && G.spray) for (let i = 0; i < 40; i++) G.spray.emit(J.X, 0.5, -J.Y, (Math.random() - 0.5) * 20, 6 + Math.random() * 14, (Math.random() - 0.5) * 20, 3, 1, 1);
-    boom.smoke.forEach((s, i) => { s.visible = !c.water; s.position.set(J.X + (Math.random() - 0.5) * 8, J.Z + 2 + i * 1.5, -J.Y + (Math.random() - 0.5) * 8); s.userData.t = -i * 0.15; });
-    audio.pop && audio.pop(1.6); audio.thump && audio.thump(1.5); G.shake = 1.4; ach('jt_eject'); toast('Катапультирование! К-36 сработало — лётчик под куполом'); }
-  function crashTick(dt) { F.ejT += dt; boom.t += dt; const k = Math.min(1, boom.t / 0.6); boom.m.scale.setScalar(4 + 18 * k); boom.m.material.opacity = 0.85 * (1 - k); if (k >= 1) boom.m.visible = false;
-    for (const s of boom.smoke) if (s.visible) { s.userData.t += dt; const t = Math.max(0, s.userData.t); s.scale.setScalar(3 + t * 4); s.position.y += dt * 4; s.material.opacity = Math.max(0, 0.5 - t * 0.06); }
-    // кресло выстреливает вверх, купол раскрывается и тихо спускается
-    const v = chute.userData.v; chute.userData.v = Math.max(-4, v - 14 * dt); chute.position.y = Math.max(H(J.X, J.Y) > 0 ? H(J.X, J.Y) : 0, chute.position.y + chute.userData.v * dt); chute.scale.setScalar(Math.min(1, 0.2 + F.ejT * 0.8));
-    chute.position.x += G.wind.sx * dt * 0.5; chute.position.z -= G.wind.sy * dt * 0.5; chute.rotation.z = Math.sin(F.ejT * 1.3) * 0.08;
-    if (F.ejT > 9 && !F.ended) finish('crash'); }
+  function startSlide() { const c = J.crash; F.slide = { X: J.X, Y: J.Y, V: c.V, water: c.water }; F.gearK = 0; audio.thump && audio.thump(c.water ? 0.9 : 1.2); G.shake = 0.8;
+    toast(c.water ? 'Приводнение! Держи крылья ровно' : c.gearUp ? 'Посадка на брюхо!' : 'Стойки шасси сломались — скользим на брюхе'); }
+  // скольжение: из-под брюха -- пыль (на воде -- брызги), чем быстрее, тем гуще; остановились -- итог через пару секунд
+  function slideTick(dt) { const S = J.slideK, wet = S.water;
+    if (J.V > 2) { boom.di = (boom.di + 1) % boom.dust.length; if (wet && G.spray) { for (let i = 0; i < 3; i++) G.spray.emit(J.X + (Math.random() - 0.5) * 6, 0.3, -J.Y + (Math.random() - 0.5) * 6, -J.f[0] * J.V * 0.2 + (Math.random() - 0.5) * 6, 2 + Math.random() * J.V * 0.12, J.f[1] * J.V * 0.2 + (Math.random() - 0.5) * 6, 2.5, 1, 1); }
+      else { const d = boom.dust[boom.di]; d.visible = true; d.userData.t = 0; d.userData.k = Math.min(1, J.V / 60); d.position.set(J.X + (Math.random() - 0.5) * 5, J.Z + 0.6, -J.Y + (Math.random() - 0.5) * 5); } }
+    for (const d of boom.dust) if (d.visible) { d.userData.t += dt; const t = d.userData.t; d.scale.setScalar(1.5 + t * 3.5); d.position.y += dt * 1.2; d.material.opacity = Math.max(0, 0.45 * d.userData.k * (1 - t / 3)); if (t > 3) d.visible = false; }
+    if (S.stopT && S.t - S.stopT > 2.5 && !F.ended) finish(wet ? 'ditch' : 'belly'); }
+  function startCrash() { const c = J.crash; F.ejT = 0; F.wreck = { X: J.X, Y: J.Y, Z: Math.max(J.Z, c.water ? 0 : J.Z), a: Math.atan2(J.f[0], J.f[1]) };
+    boom.t = 0; M.root.visible = false; trails.L.visible = trails.R.visible = false; const z = F.wreck.Z;
+    if (!c.water) { boom.m.visible = true; boom.m.position.set(J.X, z + 2, -J.Y); boom.fire.visible = true; boom.fire.position.set(J.X, z + 3, -J.Y); }
+    if (c.water && G.spray) for (let i = 0; i < 90; i++) G.spray.emit(J.X + (Math.random() - 0.5) * 10, 0.5, -J.Y + (Math.random() - 0.5) * 10, (Math.random() - 0.5) * 30 + J.f[0] * J.V * 0.15, 8 + Math.random() * 30, (Math.random() - 0.5) * 30 - J.f[1] * J.V * 0.15, 4, 1, 1);
+    boom.smoke.forEach((s, i) => { s.visible = !c.water; s.position.set(J.X + (Math.random() - 0.5) * 8, z + 2 + i * 1.2, -J.Y + (Math.random() - 0.5) * 8); s.userData.t = -i * 0.35; });
+    // обломки разлетаются вперёд по ходу (импульс самолёта) и в стороны; на воде -- меньше и тонут
+    const sp = Math.min(J.V, 160) * (c.water ? 0.25 : 0.4), fx = J.f[0], fy = J.f[1], fz = Math.max(0, -J.f[2]);
+    boom.debris.forEach((d, i) => { d.visible = true; d.position.set(J.X, z + 1.5, -J.Y); const a = Math.random() * 6.283, r = 0.3 + Math.random() * 0.7;
+      d.userData.v.set(fx * sp * (0.4 + Math.random()) + Math.cos(a) * sp * r * 0.6, 6 + Math.random() * (14 + sp * 0.25) * (1 - fz * 0.5), -(fy * sp * (0.4 + Math.random()) + Math.sin(a) * sp * r * 0.6));
+      d.userData.w.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14); d.userData.rest = false; d.userData.water = c.water; });
+    audio.pop && audio.pop(2); audio.thump && audio.thump(2); G.shake = 2; toast(c.water ? 'Удар о воду' : 'Самолёт разбит'); }
+  function crashTick(dt) { F.ejT += dt; boom.t += dt; const k = Math.min(1, boom.t / 0.7); boom.m.scale.setScalar(5 + 22 * k); boom.m.material.opacity = 0.85 * (1 - k); if (k >= 1) boom.m.visible = false;
+    if (boom.fire.visible) { const t = boom.t, fk = Math.min(1, t / 0.25), fo = t < 1.2 ? 1 : Math.max(0, 1 - (t - 1.2) / 6); boom.fire.scale.set(4 + 10 * fk, (4 + 10 * fk) * (0.8 + 0.2 * Math.sin(t * 9)), 4 + 10 * fk); boom.fire.material.opacity = 0.9 * fo; boom.fire.scale.multiplyScalar(t < 1.2 ? 1 : 0.4 + 0.6 * fo); if (fo <= 0) boom.fire.visible = false; } // огонь: вспышка, потом горит остов
+    for (const s of boom.smoke) if (s.visible) { s.userData.t += dt; const t = Math.max(0, s.userData.t); if (t > 7) { s.userData.t = 0; s.position.set(F.wreck.X + (Math.random() - 0.5) * 6, F.wreck.Z + 2, -F.wreck.Y + (Math.random() - 0.5) * 6); } // столб дыма -- клубы снова и снова
+      s.scale.setScalar(2.5 + t * 2.6); s.position.y += dt * (5 - t * 0.4); s.position.x += G.wind.sx * dt * 0.4; s.position.z -= G.wind.sy * dt * 0.4; s.material.opacity = t <= 0 ? 0 : Math.max(0, 0.55 - t * 0.075); }
+    for (const d of boom.debris) { if (!d.visible || d.userData.rest) continue; const v = d.userData.v, w = d.userData.w; v.y -= 9.81 * dt; v.multiplyScalar(1 - 0.12 * dt); d.position.addScaledVector(v, dt); d.rotation.x += w.x * dt; d.rotation.y += w.y * dt; d.rotation.z += w.z * dt;
+      const gx = d.position.x, gy = -d.position.z, gh = d.userData.water ? 0 : Math.max(0, HG(gx, gy)) + 0.15;
+      if (d.position.y < gh) { if (d.userData.water) { d.position.y -= dt * 0.8; v.set(0, -0.5, 0); w.multiplyScalar(0.9); if (d.position.y < -3) d.visible = false; continue; } // на воде -- уходят на дно
+        d.position.y = gh; if (Math.abs(v.y) < 2.5 && Math.hypot(v.x, v.z) < 3) { d.userData.rest = true; continue; } v.y = -v.y * 0.3; v.x *= 0.55; v.z *= 0.55; w.multiplyScalar(0.6); } }
+    if (F.ejT > 7 && !F.ended) finish('crash'); }
 
   function finish(kind) { if (F.ended) return; F.ended = true;
     let h = '', s = '';
     if (kind === 'land') { const vz = -(F.landVz || 0), onR = onRunway(J.X, J.Y); h = onR ? (vz < 1.5 ? 'Посадка на отлично' : vz < 3 ? 'Посадка' : 'Жёсткая посадка') : 'Посадка вне полосы'; s = `Вертикальная скорость касания ${vz.toFixed(1)} м/с · в воздухе ${fmt(F.t)}`; if (onR) ach('jt_land'); if (onR && vz < 1.5) ach('jt_butter'); }
-    else if (kind === 'crash') { h = 'Катапультировался'; s = `${J.crash.water ? 'Самолёт в озере' : 'Самолёт потерян'}, лётчик цел. В Армавире бы сказали: «Земля не прощает»`; }
+    else if (kind === 'crash') { const c = J.crash, ang = Math.round((c.ang || 0) * 57.3); h = c.water ? 'Удар о воду' : 'Самолёт разбит'; s = `${c.slope ? 'Въехал в склон' : 'Удар'} на ${Math.round(c.V * 3.6)} км/ч${ang > 2 ? ` под углом ${ang}°` : ''}${c.bank > 0.5 ? `, крен ${Math.round(c.bank * 57.3)}°` : ''}. Катапульты нет — в Армавире бы сказали: «Земля не прощает»`; }
+    else if (kind === 'belly' || kind === 'ditch') { const S = F.slide, run = Math.round(Math.hypot(J.X - S.X, J.Y - S.Y)); h = kind === 'ditch' ? 'Приводнение' : 'Посадка на брюхо'; s = `Касание ${Math.round(S.V * 3.6)} км/ч, пробег ${run} м. Самолёт под списание, лётчик цел`; ach('jt_belly'); }
     else if (kind === 'rings') { const t = R.t, best = R.best, rec = !best || t < best; if (rec) store.set('jetBest', t); const medal = t < 95 ? '🥇' : t < 120 ? '🥈' : '🥉';
       h = `${medal} Пилотажная зона`; s = `Время ${fmt(t)}${R.miss ? ` · промахов ${R.miss}` : ''}${rec ? ' · личный рекорд' : ` · рекорд ${fmt(best)}`}`; ach('jt_rings'); if (t < 95) ach('jt_gold'); }
     $('rh').textContent = h; $('rs').textContent = s; $('rt').innerHTML = ''; $('ragain').textContent = R ? 'Ещё раз' : 'Ещё полёт'; setTimeout(() => { if (on) $('result').hidden = false; }, kind === 'rings' ? 600 : 1200); }
@@ -179,11 +202,12 @@ export function makeJetMode(A) {
   // ---- камера: за самолётом по скорости, горизонт наполовину кренится с ним; из кабины -- через фонарь ----
   let camInit = false;
   function cam(dt) { if (camera.view && camera.view.enabled) camera.clearViewOffset(); // меню сдвигает кадр -- в полёте кадр по центру
-    const pos = T3([J.X, J.Y, J.Z + 1.8]), f = T3(J.f), u = T3(J.u), r = T3(J.r);
+    const pos = T3([J.X, J.Y, J.Z + (J.mode === 'slide' ? 0.62 : 1.8)]), f = T3(J.f), u = T3(J.u), r = T3(J.r);
     m4.makeBasis(r, u, f.clone().negate()); M.root.quaternion.setFromRotationMatrix(m4); M.root.position.copy(pos);
     // угол атаки -- нос над вектором скорости; у предела крыла планер мелко трясёт
     if (J.mode === 'air') { const b = (J.buf || 0) * 0.012 + (J.bump || 0) * 0.02; M.root.rotateX(J.aoa || 0); if (b > 0) { M.root.rotateX((Math.random() - 0.5) * b); M.root.rotateZ((Math.random() - 0.5) * b * 1.6); } } M.setGear(F ? F.gearK : 1); M.setThrust(J.thr); if (M.tick) M.tick(performance.now() / 1000);
-    if (J.mode === 'crash') { const c = chute.position; v3.set(c.x + 30, c.y + 10, c.z + 30); camera.position.lerp(v3, Math.min(1, dt * 2)); camera.up.set(0, 1, 0); camera.lookAt(c.x, c.y + 3, c.z); camera.fov += (55 - camera.fov) * Math.min(1, dt * 2); camera.updateProjectionMatrix(); M.fp(false); return; }
+    if (J.mode === 'crash') { const w = F.wreck, a = w.a + Math.PI * 0.75 + F.ejT * 0.12, R2 = 70 + F.ejT * 4; v3.set(w.X + Math.sin(a) * R2, Math.max(w.Z, HG(w.X + Math.sin(a) * R2, w.Y + Math.cos(a) * R2)) + 22, -(w.Y + Math.cos(a) * R2)); // облёт места аварии
+      camera.position.lerp(v3, Math.min(1, dt * 1.5)); camera.up.set(0, 1, 0); camera.lookAt(w.X, w.Z + 4, -w.Y); camera.fov += (55 - camera.fov) * Math.min(1, dt * 2); camera.updateProjectionMatrix(); M.fp(false); return; }
     M.fp(G.cam === 1);
     if (G.cam === 1) { camera.position.copy(pos).addScaledVector(f, 2.3).addScaledVector(u, 1.12); camera.up.copy(u); m4.makeBasis(r, u, f.clone().negate()); camera.quaternion.setFromRotationMatrix(m4); if (J.mode === 'air') camera.rotateX((J.aoa || 0) + (Math.random() - 0.5) * (J.buf || 0) * 0.01); camera.rotateY(-G.orbit); camera.rotateX(-0.06 - G.orbitP * 0.8);
       camera.fov += (clamp(70 * G.zoom, 35, 95) + J.V * 0.03 - camera.fov) * Math.min(1, dt * 3); camera.updateProjectionMatrix(); return; }

@@ -47,6 +47,7 @@ export class Jet {
     const thrW = this.brake ? 0.02 : this.max ? 1 : this.mode === 'ground' ? (this.V > 3 || ctl.go ? 1 : 0) : auto;
     this.thr += (thrW - this.thr) * Math.min(1, dt * (thrW > this.thr ? 2.4 : 1.8)); // двигатель раскручивается быстро -- газ чувствуется сразу
     if (this.mode === 'ground') return this.ground(dt, roll, pitch, h, rwy, ctl.wind);
+    if (this.mode === 'slide') return this.slide(dt, h, rwy);
     if (this.mode !== 'air') return;
     // ---- в воздухе ----
     const sig = Math.exp(-(this.Z + 1601) / 9500); this.sig = sig; // плотность воздуха: Иссык-Куль -- 1601 м над морем, на 12 км её меньше трети
@@ -98,8 +99,44 @@ export class Jet {
     if (agl <= 0) {
       const soft = this.gear && this.vz > -4.5 && Math.abs(phi) < 0.25 && this.f[2] > -0.12 && h(this.X, this.Y) > 0.5;
       if (soft) { this.mode = 'ground'; this.Z = gz; this.f = norm([this.f[0], this.f[1], 0]); this.u = [0, 0, 1]; this.r = cross(this.f, this.u); this.touch = { vz: this.vz, rwy: rwy(this.X, this.Y), V: this.V }; this.onRwy = this.touch.rwy; }
-      else { this.mode = 'crash'; this.Z = gz; this.crash = { water: h(this.X, this.Y) < 0, V: this.V }; }
+      else this.impact(h, rwy, gz, v);
     }
+  }
+  // Удар о землю или воду. Катапульты нет: что будет с самолётом, решает сам удар, как в жизни.
+  //  - скорость по нормали к поверхности (вертикальная на ровном, «в склон» на горе), крен и путевая скорость;
+  //  - на ровной суше пологое касание без шасси -- посадка на брюхо: планер скользит, тормозит трением, рыскает;
+  //    жёсткое касание на шасси -- стойки ломаются, дальше то же скольжение;
+  //  - на воде -- приводнение: только очень полого, крылья ровно и не быстро, иначе вода -- как бетон;
+  //  - всё остальное (пике, крен, удар в склон, слишком быстро) -- разрушение планера.
+  impact(h, rwy, gz, v) {
+    const e = 6, nx = h(this.X - e, this.Y) - h(this.X + e, this.Y), ny = h(this.X, this.Y - e) - h(this.X, this.Y + e), water = h(this.X, this.Y) < 0;
+    const n = water ? [0, 0, 1] : norm([nx, ny, 2 * e]), vn = -dot(v, n), vt = Math.sqrt(Math.max(0, this.V * this.V - vn * vn)), bank = Math.abs(this.phi), ang = Math.asin(clamp(vn / Math.max(this.V, 1), 0, 1));
+    this.Z = gz; this.thr = 0; this.max = false;
+    const okLand = !water && n[2] > 0.94 && vn < (this.gear ? 8 : 6) && bank < 0.35 && vt < 115 && this.u[2] > 0.5;
+    const okWater = water && vn < 4 && bank < 0.2 && vt < 88 && this.u[2] > 0.5;
+    this.crash = { water, V: this.V, vn, ang, bank, gearUp: !this.gear };
+    if (okLand || okWater) { this.mode = 'slide'; this.slideK = { water, gear: this.gear, t: 0, yaw: 0 }; this.gear = false; // стойки сломаны или убраны -- дальше на брюхе
+      this.V = vt * (water ? 0.8 : 0.92); this.f = norm([this.f[0], this.f[1], 0]); this.u = [...n]; this.r = cross(this.f, this.u); return; }
+    this.mode = 'crash';
+  }
+  // скольжение на брюхе: трение (суша -- грунт и обшивка, полоса -- меньше; вода -- сопротивление растёт с квадратом
+  // скорости), рыскание от неровностей, планер ложится по склону. Подъём, в который не въехать, -- удар; с суши в воду -- приводнение
+  slide(dt, h, rwy) {
+    const S = this.slideK; S.t += dt; this.agl = 0; this.n = 1; this.aoa = 0; this.buf = 0; this.p = 0; this.stall = false; this.gpws = false; this.thr = 0;
+    const onR = !S.water && rwy(this.X, this.Y), mu = S.water ? 0.5 : onR ? 0.32 : 0.55, k2 = S.water ? 0.003 : 0.0002;
+    this.V = Math.max(0, this.V - (mu * g + k2 * this.V * this.V) * dt);
+    S.yaw += ((Math.random() - 0.5) * 1.6 - S.yaw * 0.8) * dt; const yr = S.yaw * Math.min(1, this.V / 25) * (S.water ? 1.5 : 1);
+    this.f = norm(rot(this.f, W, yr * dt));
+    const X1 = this.X + this.f[0] * this.V * dt, Y1 = this.Y + this.f[1] * this.V * dt, z0 = Math.max(h(this.X, this.Y), 0), z1 = Math.max(h(X1, Y1), 0);
+    if ((z1 - z0) / dt > 9 + this.V * 0.05) { this.mode = 'crash'; Object.assign(this.crash, { V: this.V, vn: (z1 - z0) / dt, slope: true }); return; } // въехал в склон
+    this.X = X1; this.Y = Y1; const wet = h(this.X, this.Y) < 0;
+    if (wet && !S.water) { if (this.V > 45) { this.mode = 'crash'; Object.assign(this.crash, { water: true, V: this.V }); return; } S.water = true; }
+    if (S.water) { S.sink = (S.sink || 0) + dt * (this.V < 3 ? 0.08 : 0.01); this.Z = -Math.min(1.6, S.sink * 3); }        // на воде -- осадка, потом тонет
+    else this.Z = z1;
+    const e = 4, n = S.water ? [0, 0, 1] : norm([h(this.X - e, this.Y) - h(this.X + e, this.Y), h(this.X, this.Y - e) - h(this.X, this.Y + e), 2 * e]);
+    this.u = norm(this.u.map((x, i) => x + (n[i] - x) * Math.min(1, dt * 6))); const fh = norm(this.f.map((x, i) => x - this.u[i] * dot(this.f, this.u))); this.f = fh; this.r = cross(this.f, this.u);
+    this.gx = this.f[0] * this.V; this.gy = this.f[1] * this.V;
+    if (this.V < 0.4) { this.V = 0; if (!S.stopT) S.stopT = S.t; }
   }
   ground(dt, roll, pitch, h, rwy, wind) {
     const P = YAK, f = this.f, onR = rwy(this.X, this.Y); this.onRwy = onR; this.tb = 0; this.bump = 0;
@@ -108,7 +145,7 @@ export class Jet {
     this.V = Math.max(0, this.V + (P.T * this.thr - fr) * dt);
     const steer = roll * clamp(9 / Math.max(this.V, 4), 0.02, 0.6); this.f = norm(rot(f, W, -steer * dt)); this.u = [0, 0, 1]; this.r = cross(this.f, this.u);
     this.X += this.f[0] * this.V * dt; this.Y += this.f[1] * this.V * dt; this.Z = Math.max(h(this.X, this.Y), 0); this.agl = 0; this.n = 1; this.aoa = 0; this.buf = 0; this.p = 0; this.stall = false; this.gpws = false;
-    if (h(this.X, this.Y) < -0.3) { this.mode = 'crash'; this.crash = { water: true, V: this.V }; return; } // укатились в воду
+    if (h(this.X, this.Y) < -0.3) { if (this.V > 30) { this.mode = 'crash'; this.crash = { water: true, V: this.V, vn: 0, ang: 0 }; return; } this.mode = 'slide'; this.crash = { water: true, V: this.V, vn: 0, ang: 0 }; this.slideK = { water: true, gear: true, t: 0, yaw: 0 }; this.gear = false; return; } // укатились в воду: тихо -- съехали и плаваем
     // отрыв: на скорости отрыва ручку на себя
     const head = wind ? -(wind.sx * this.f[0] + wind.sy * this.f[1]) : 0; this.Vair = this.V + head; // встречный ветер -- короче разбег
     if (this.Vair > P.Vr && pitch > 0.2) { this.mode = 'air'; this.f = norm([this.f[0], this.f[1], 0.14]); this.Z += 0.5; this.liftoff = true; }

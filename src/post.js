@@ -32,7 +32,7 @@ export function makePost(renderer) {
   // 1) выборка ярких точек (4 отсчёта на пиксель четверти кадра) и маска открытого неба для лучей
   const mExtract = pass(`void main(){ vec2 o=uLPx*0.25; vec3 c=vec3(0.); float sky=0.;
   for(int i=0;i<4;i++){ vec2 q=vUv+vec2(i==1||i==3?o.x:-o.x, i>1?o.y:-o.y); vec3 s=texture2D(tC,q).rgb; float l=max(s.r,max(s.g,s.b));
-    c+=s*(max(l-uThr,0.)/max(l,1e-3)); sky+=step(0.9999,texture2D(tD,q).x)*smoothstep(0.85,2.2,l); } // лучи дают только яркие места неба у солнца  // мягкий порог: светится только то, что ярче белого
+    c+=s*(max(l-uThr,0.)/max(l,1e-3)); if(uRays>0.01) sky+=step(0.9999,texture2D(tD,q).x)*smoothstep(0.85,2.2,l); } // глубину читаем, только когда лучи видны // лучи дают только яркие места неба у солнца  // мягкий порог: светится только то, что ярче белого
   // источник лучей -- открытое небо (и вода: она тоже не пишет глубину) возле солнца: чем ближе к диску, тем ярче
   vec2 asp=vec2(uLPx.y/uLPx.x,1.); float ls=length((vUv-uSunP.xy)*asp);
   gl_FragColor=vec4(min(c*0.25,vec3(24.)), sky*0.25*(exp(-ls*4.)+0.25*exp(-ls*1.2))); }`);
@@ -41,10 +41,10 @@ export function makePost(renderer) {
   vec4 c4=texture2D(tS,vUv)*W0; c4+=(texture2D(tS,vUv+d)+texture2D(tS,vUv-d))*W1; c4+=(texture2D(tS,vUv+2.*d)+texture2D(tS,vUv-2.*d))*W2;
   c4+=(texture2D(tS,vUv+3.*d)+texture2D(tS,vUv-3.*d))*W3; c4+=(texture2D(tS,vUv+4.*d)+texture2D(tS,vUv-4.*d))*W4;
   vec3 c=c4.rgb; float r=c4.a; // во втором проходе (по вертикали) размывается и альфа -- лучи без зерна
-  if(uDir.x>0.5 && uRays>0.001){ vec2 asp=vec2(uLPx.y/uLPx.x,1.), dv=uSunP.xy-vUv; float len=length(dv*asp); vec2 st=dv*min(1.,0.9/max(len,1e-3))/28.;
+  if(uDir.x>0.5 && uRays>0.01){ vec2 asp=vec2(uLPx.y/uLPx.x,1.), dv=uSunP.xy-vUv; float len=length(dv*asp); vec2 st=dv*min(1.,0.9/max(len,1e-3))/20.;
     float j=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453); vec2 q=vUv+st*j; float acc=0., w=1.;
-    for(int i=0;i<28;i++){ acc+=texture2D(tS,q).a*w; w*=0.955; q+=st; }
-    r=acc/12.*exp(-len*0.6); }
+    for(int i=0;i<20;i++){ acc+=texture2D(tS,q).a*w; w*=0.94; q+=st; }
+    r=acc/9.*exp(-len*0.6); }
   gl_FragColor=vec4(c, r); }`);
   const mat = new THREE.ShaderMaterial({ uniforms: u, depthTest: false, depthWrite: false,
     vertexShader: VQ,
@@ -112,7 +112,8 @@ void main(){
     // свет и воздух: bloom -- сила свечения, rays -- сила лучей, grade -- [сила тёплого/холодного, доля тепла]
     setLight(bloom, rays, grade, warm) { u.uBloom.value = bloom; u.uRays.value = rays; u.uGrade.value.set(grade, warm); },
     resize() { renderer.getDrawingBufferSize(size); rt.setSize(Math.max(2, size.x), Math.max(2, size.y)); u.uPx.value.set(1 / size.x, 1 / size.y); u.uK.value = Math.max(0.75, size.y / 720); checked = false;
-      const lw = Math.max(2, Math.round(size.x / 4)), lh = Math.max(2, Math.round(size.y / 4)); rtA.setSize(lw, lh); rtB.setSize(lw, lh); g.uLPx.value.set(1 / lw, 1 / lh); },
+      // буфер свечения -- ~200 строк при любом разрешении: на плотном экране (2560x1440) четверть кадра была дорогой, а ореол мягкий и так
+      const dv = Math.max(4, Math.round(size.y / 200)), lw = Math.max(2, Math.round(size.x / dv)), lh = Math.max(2, Math.round(size.y / dv)); rtA.setSize(lw, lh); rtB.setSize(lw, lh); g.uLPx.value.set(1 / lw, 1 / lh); },
     render(sc, camera) {
       if (!ok) { renderer.render(sc, camera); return; }
       renderer.setRenderTarget(rt); renderer.render(sc, camera);
