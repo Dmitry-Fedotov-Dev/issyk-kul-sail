@@ -132,7 +132,7 @@ function roadSurface(str, h, color, lift) { const pos = [], idx = []; let n = 0;
   m.onBeforeCompile = (sh) => { sh.vertexShader = CURVE + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  transformed.y -= curve(transformed);'); };
   const mesh = new THREE.Mesh(g, m); mesh.renderOrder = 0; mesh.receiveShadow = true; return mesh; }
 
-export function makeShoreArt(scene, h) {
+export function makeShoreArt(scene, h) { const hA = h;
   const g = new THREE.Group(), H = i16(HOUSES), T = i16(TREES), nH = H.length / 6, nT = T.length / 4;
   const geo = new THREE.PlaneGeometry(1, 1.06); geo.translate(0, 0.47, 0); // по высоте от -0.06 (низ эллипса) до 1
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), pos = new THREE.Vector3(), scl = new THREE.Vector3();
@@ -143,6 +143,29 @@ export function makeShoreArt(scene, h) {
   // лес и кустарник предгорий (OSM): те же спрайты, что у деревьев города
   { const F = i16(FOREST_PTS); for (let i = 0; i < F.length; i += 4) { const X = F[i] * 2, Y = F[i + 1] * 2, k = F[i + 2], s = F[i + 3] / 100, y = h(X, Y); if (y < 2) continue;
       const [asp, hh, dv] = TREE_SHAPE[k], ht = (hh + (rnd() - 0.5) * 2 * dv) * s * (k === 3 ? 1.35 : 1); rows.push([X, y - 0.25, Y, asp * ht, ht, k, rnd(), 0, 0]); } }
+  // ---- процедурные посадки (Procedural Instancing): сосновые рощи по берегу и ельники на северных склонах там,
+  // где данных OSM нет. Те же спрайты ели (вид 3) -- ни одного нового вызова отрисовки, только экземпляры в участках.
+  //   берег: полоса 3-35 м над водой, рощами по плавному шуму, не на пляже и не на месте домов;
+  //   склоны: пояс тянь-шаньской ели (2100-2900 м, над озером ~500-1300 м), только северные склоны не круче 35 градусов.
+  // Рельеф сначала опрашивается грубой сеткой, мелкая -- только в подходящих клетках: загрузка почти не дольше.
+  { const vn = (x, y) => { const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j, ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
+      const hs = (a, b) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
+      const a = hs(i, j), b = hs(i + 1, j), c = hs(i, j + 1), d = hs(i + 1, j + 1); return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy; };
+    const busy = new Set(), key = (X, Y) => Math.floor(X / 24) * 100000 + Math.floor(Y / 24);
+    for (let i = 0; i < nH; i++) { const X = H[i * 6] / 2, Y = H[i * 6 + 1] / 2; for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) busy.add(key(X + dx * 24, Y + dy * 24)); }
+    const osmF = (X, Y) => X > -11000 && X < -400 && Y > 4500 && Y < 11300; // там ельник уже по маске OSM
+    const pine = (X, Y, y, big) => { const ht = (big ? 22 : 15) * (0.75 + rnd() * 0.5); rows.push([X, y - 0.3, Y, 0.42 * ht, ht, 3, rnd(), 0, 0]); };
+    let nP = 0;
+    const C = 64; // берег
+    for (let cx = -15000; cx < 11000; cx += C) for (let cy = -2500; cy < 3600; cy += C) { const hc = hA(cx + C / 2, cy + C / 2); if (hc < -4 || hc > 45) continue;
+      for (let k = 0; k < 7; k++) { const X = cx + rnd() * C, Y = cy + rnd() * C, gr = vn(X / 260, Y / 260) * 0.7 + vn(X / 70 + 9, Y / 70) * 0.3; if (gr < 0.58) continue;
+        const y = hA(X, Y); if (y < 3 || y > 35 || busy.has(key(X, Y))) continue; pine(X, Y, y, false); nP++; } }
+    const B = 160; // склоны
+    for (let cx = -22000; cx < 18000; cx += B) for (let cy = 1500; cy < 17000; cy += B) { const X0 = cx + B / 2, Y0 = cy + B / 2; if (osmF(X0, Y0)) continue; const hc = hA(X0, Y0); if (hc < 420 || hc > 1380) continue;
+      const e = 40, nx = hA(X0 - e, Y0) - hA(X0 + e, Y0), nz = -(hA(X0, Y0 - e) - hA(X0, Y0 + e)), L = Math.hypot(nx, 2 * e, nz), Nz = nz / L, Ny = 2 * e / L; if (Nz < 0.1 || Ny < 0.82) continue;
+      const dens = Math.min(1, (Nz - 0.1) * 4) * (vn(X0 / 900, Y0 / 900) * 0.6 + 0.55); const n = Math.round(14 * dens);
+      for (let k = 0; k < n; k++) { const X = cx + rnd() * B, Y = cy + rnd() * B; if (vn(X / 120 + 3, Y / 120) < 0.38) continue; const y = hA(X, Y); if (y < 400 || y > 1420) continue; pine(X, Y, y, true); nP++; } }
+    g.userData.procPines = nP; }
   for (let i = 0; i < nH; i++) { const X = H[i * 6] / 2, Y = H[i * 6 + 1] / 2, w = H[i * 6 + 2] / 10, d = H[i * 6 + 3] / 10, fl = H[i * 6 + 4], y = h(X, Y); if (y < 0.5) continue;
     const face = Math.min(60, (w + d) * 0.55), wallH = fl * 3.1 + 0.8, roofH = fl <= 2 ? Math.min(5, Math.max(1.6, face * 0.32)) : 0, ht = wallH + roofH;
     rows.push([X, y - 0.8, Y, face / 2 * 2, ht, 6, rnd(), fl, roofH / ht, w, d, H[i * 6 + 5] / 10000]); }

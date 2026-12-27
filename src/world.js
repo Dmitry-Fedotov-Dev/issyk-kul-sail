@@ -6,6 +6,8 @@ import { NWAVES, noise2, smooth, clamp } from './sim.js';
 import { FOAM_GLSL } from './foam.js';
 
 // Карта высот: 1024x1024, 28.11 м/пиксель (тайлы z12, широта 42.65°). Начало мира -- в бухте.
+// отражения в озере: кадр камеры-зеркала (reflect.js) и его проекция; uReflOn=0 -- зеркала нет (слабое устройство)
+export const REFL = { tRefl: { value: null }, uReflM: { value: new THREE.Matrix4() }, uReflOn: { value: 0 } };
 export const MAP = { N: 1024, M: 28.11, OX: 600, OY: 695 };
 export const SUN = new THREE.Vector3(Math.sin(3.55) * 0.78, 0.62, -Math.cos(3.55) * 0.78).normalize(); // ЮЮЗ, высоко: летний день
 export const HAZE = new THREE.Color(0.56, 0.76, 0.97);
@@ -388,6 +390,21 @@ void main(){ vec3 N=normalize(vN); float h=vH;
     c=mix(c, ice, smoothstep(0.25,0.6,glc)); snowM*=1.-smoothstep(0.3,0.7,glc)*(1.-smoothstep(2650.,2950.,h)); }
 #endif
   c=mix(c, snow, snowM);
+  // PBR-фактура скал (вблизи, пока метр рисунка крупнее пикселя): слои породы по высоте, изломанные шумом, и сетка
+  // трещин. Из этого рельефа -- нормаль (рельефное освещение по производным экрана, без лишних выборок), затенение
+  // в трещинах (ambient occlusion) и цвет: светлые выветренные кромки, тёмные сколы, ржавые потёки
+  float rkM=clamp(smoothstep(0.22,0.5,sl)*smoothstep(60.,300.,h)+crag*1.4,0.,1.)*(1.-snowM), kP=rkM*(1.-smoothstep(2.,10.,px));
+  float cav=0.;
+  if(kP>0.01){ vec2 q=vP.xz; float y=vP.y, w1=vnoise(q*0.045+y*0.02);
+    float band=fract(y*0.075+w1*1.6), strata=smoothstep(0.0,0.18,band)*(1.-smoothstep(0.75,1.,band));               // ступени слоёв
+    float cn=vnoise(q*0.03+vec2(y*0.025,-y*0.02)+w1*1.2), cr=(1.-smoothstep(0.,0.018+px*0.003,abs(cn-0.5)))*smoothstep(0.45,0.7,vnoise(q*0.011+4.));          // трещины -- нулевые линии шума
+    float cn2=vnoise(q*0.12-vec2(y*0.09,0.)+9.), cr2=(1.-smoothstep(0.,0.02+px*0.006,abs(cn2-0.5)))*(1.-smoothstep(0.6,2.5,px))*smoothstep(0.5,0.75,vnoise(q*0.03+11.));
+    float bump=strata*0.5*smoothstep(0.25,0.75,vnoise(q*0.008+vec2(y*0.003,2.)))+vnoise(q*0.25+y*0.12)*0.35*(1.-smoothstep(0.8,3.,px))-cr*0.7-cr2*0.35;
+    vec3 dpx=dFdx(vP), dpy=dFdy(vP); float bx=dFdx(bump), by=dFdy(bump); vec3 r1=cross(dpy,N), r2=cross(N,dpx); float det=dot(dpx,r1);
+    if(abs(det)>1e-6){ vec3 gr=sign(det)*(bx*r1+by*r2); N=normalize(mix(N, normalize(abs(det)*N-gr*0.45), kP)); }
+    cav=max(cr,cr2*0.7)*kP;
+    vec3 tint=mix(vec3(1.05,1.0,0.95), vec3(0.9,0.88,0.91), strata); tint=mix(tint, vec3(1.05,0.86,0.70), smoothstep(0.62,0.8,vnoise(q*0.02+vec2(0.,y*0.004)))*0.6); // слои и ржавые потёки
+    c=mix(c, c*tint*(1.-0.32*max(cr,cr2*0.6)), kP); }
   if(h<0.) c=mix(sand*vec3(0.62,0.93,0.88), vec3(0.03,0.30,0.42), smoothstep(0.,7.,-h));
   else c=mix(c*0.72, c, smoothstep(0.,0.9,h));
   // застройка и сады читаются издалека как фактура: тёмные кроны и светлые пятна крыш
@@ -396,7 +413,7 @@ void main(){ vec3 N=normalize(vN); float h=vH;
     vec2 cell=floor(vP.xz/11.); float rf=step(0.90,hash(cell))*step(can,0.5)*tw*(1.-smoothstep(1500.,5000.,dc));
     c=mix(c, mix(vec3(0.80,0.78,0.74), vec3(0.55,0.22,0.16), step(0.5,hash(cell+7.))), rf*0.8); }
   // ущелья и подножия стен темнее -- рассеянный свет туда не добирается
-  float ao=mix(1., 0.72+0.28*smoothstep(0.15,0.75,r0), mt);
+  float ao=mix(1., 0.72+0.28*smoothstep(0.15,0.75,r0), mt)*(1.-0.5*cav); // в трещинах скал рассеянного света нет
   float cs=1.; // тени старых процедурных облаков убраны
   float l=max(dot(N,uSun),0.)*uSunI*cs; vec3 amb=vec3(0.22,0.29,0.44)*mix(1.,0.62,uStorm)*ao;
   // живопись светом: солнечные склоны тёплые, золотистые; тени холодные, сине-фиолетовые; цвета гуще
@@ -557,7 +574,7 @@ export function makeWater(heightTex, quality) {
   const gustTex = new THREE.DataTexture(new Uint8Array(GN * GN), GN, GN, THREE.RedFormat);
   gustTex.minFilter = gustTex.magFilter = THREE.LinearFilter; gustTex.needsUpdate = true;
   const uniforms = {
-    ...ENV, uTime: { value: 0 }, uQ: { value: 0.7 }, uCenter: { value: new THREE.Vector3() },
+    ...ENV, ...REFL, uTime: { value: 0 }, uQ: { value: 0.7 }, uCenter: { value: new THREE.Vector3() },
     uBoat: { value: new THREE.Vector4(0, 0, 0, 1) }, uBoatV: { value: 0 }, uHull: { value: new THREE.Vector3(3.9, 1.5, 10.6) },
     uTrail: { value: Array.from({ length: 22 }, () => new THREE.Vector4()) }, uTrailN: { value: 0 }, uKelvin: { value: 0 },
     uWave: { value: Array.from({ length: NWAVES }, () => new THREE.Vector4(1, 0, 1, 0)) },
@@ -576,17 +593,17 @@ float terrH(vec2 xz){ vec2 uv=(vec2(xz.x,xz.y)/${MAP.M}+vec2(${MAP.OX}.5,${MAP.O
   const mat = new THREE.ShaderMaterial({ defines: { ...QUALITY_DEFS[2] },
     uniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide, extensions: { derivatives: true },
     vertexShader: CURVE + TERR + /* glsl */`
-uniform vec4 uWave[${NWAVES}]; uniform float uTime,uQ,uSpacing; uniform vec3 uCenter;
-varying vec3 vW; varying vec2 vO;
+uniform vec4 uWave[${NWAVES}]; uniform float uTime,uQ,uSpacing; uniform vec3 uCenter; uniform mat4 uReflM;
+varying vec3 vW; varying vec2 vO; varying vec4 vRef;
 void main(){ vec2 o=position.xz+uCenter.xz; float r=length(position.xz), sp=max(uSpacing*(r+6.), r*0.05);
   float att=smoothstep(0.2,5.,-terrH(o)); vec3 p=vec3(o.x,0.,o.y);
   for(int i=0;i<${NWAVES};i++){ vec4 w=uWave[i]; float ph=w.z*dot(w.xy,o)-sqrt(9.81*w.z)*uTime;
     float a=w.w*att*smoothstep(2.2,5.5,6.2832/w.z/sp);
     p.xz+=w.xy*(uQ*a*cos(ph)); p.y+=a*sin(ph); }
-  vW=p; vO=o; p.y-=curve(p); gl_Position=projectionMatrix*viewMatrix*vec4(p,1.); }`,
+  vW=p; vO=o; p.y-=curve(p); vRef=uReflM*vec4(p,1.); gl_Position=projectionMatrix*viewMatrix*vec4(p,1.); }`,
     fragmentShader: GLSL_COMMON + TERR + FOAM_GLSL + /* glsl */`
 uniform vec4 uWave[${NWAVES}]; uniform float uTime,uQ,uWind,uGustSize,uBoatV; uniform vec2 uGustO,uWindDir; uniform sampler2D uGust; uniform vec4 uBoat; uniform vec3 uHull;
-varying vec3 vW; varying vec2 vO;
+varying vec3 vW; varying vec2 vO; varying vec4 vRef; uniform sampler2D tRefl; uniform float uReflOn;
 // шум с аналитической производной: одна выборка даёт и высоту, и уклон
 vec3 noised(vec2 p){ vec2 i=floor(p), f=fract(p), u=f*f*(3.-2.*f), du=6.*f*(1.-f);
   float a=hash(i), b=hash(i+vec2(1,0)), c=hash(i+vec2(0,1)), d=hash(i+vec2(1,1));
@@ -645,6 +662,12 @@ void main(){ vec2 o=vO; float dist=length(vW-cameraPosition);
   vec3 sky=skyBase(R);
   float cr=uStorm*0.6; // старые облака в отражении убраны; в грозу вода отражает только общую пелену
   sky=mix(sky, mix(vec3(0.86,0.88,0.90), vec3(0.16,0.18,0.21), uStorm)*mix(0.05,1.,uDay), cr*0.75);
+  // отражение предметов (reflect.js): точка воды в кадре камеры-зеркала, сдвинутая уклоном волн -- вблизи сильнее,
+  // вдаль слабее (там рябь мельче пикселя); где в зеркале пусто (альфа 0) -- остаётся небо, посчитанное выше
+  float rA=0.; if(uReflOn>0.5){ vec2 ru=vRef.xy/vRef.w+vec2(sl.x,-sl.y)*0.16/(1.+dist*0.004); vec4 rf=texture2D(tRefl,clamp(ru,0.002,0.998));
+    rA=rf.a*smoothstep(0.,0.03,ru.y)*(1.-uStorm*0.6); sky=mix(sky, rf.rgb, rA);
+    float Fg=0.02+0.98*pow(1.-max(dot(N,V),0.),5.);                       // настоящий Френель, без потолка: у горизонта зеркало почти полное
+    F=mix(F, clamp(max(Fg*1.15, mix(0.5,0.26,smoothstep(0.,0.6,rip))),0.,0.88), rA); } // озеро -- зеркало: отражённый предмет виден и под крутым углом
   float sd=max(dot(R,uSun),0.), far=smoothstep(100.,4000.,dist);
   vec3 spec=uSunCol*vec3(1.,.97,.9)*(pow(sd,mix(700.,90.,far))*mix(8.,1.2,far))*max(uSunI,0.35*uSunX*smoothstep(-0.01,0.01,uSun.y)); // дорожка -- цвета солнца: на закате золотая и алая
   // лунная дорожка: та же блестящая полоса, только от Луны -- холодная, ярче в полнолуние

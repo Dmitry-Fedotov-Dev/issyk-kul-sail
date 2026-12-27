@@ -182,7 +182,7 @@ export function makeJetMode(A) {
     const pos = T3([J.X, J.Y, J.Z + 1.8]), f = T3(J.f), u = T3(J.u), r = T3(J.r);
     m4.makeBasis(r, u, f.clone().negate()); M.root.quaternion.setFromRotationMatrix(m4); M.root.position.copy(pos);
     // угол атаки -- нос над вектором скорости; у предела крыла планер мелко трясёт
-    if (J.mode === 'air') { const b = (J.buf || 0) * 0.012 + (J.bump || 0) * 0.02; M.root.rotateX(J.aoa || 0); if (b > 0) { M.root.rotateX((Math.random() - 0.5) * b); M.root.rotateZ((Math.random() - 0.5) * b * 1.6); } } M.setGear(F ? F.gearK : 1); M.setThrust(J.thr);
+    if (J.mode === 'air') { const b = (J.buf || 0) * 0.012 + (J.bump || 0) * 0.02; M.root.rotateX(J.aoa || 0); if (b > 0) { M.root.rotateX((Math.random() - 0.5) * b); M.root.rotateZ((Math.random() - 0.5) * b * 1.6); } } M.setGear(F ? F.gearK : 1); M.setThrust(J.thr); if (M.tick) M.tick(performance.now() / 1000);
     if (J.mode === 'crash') { const c = chute.position; v3.set(c.x + 30, c.y + 10, c.z + 30); camera.position.lerp(v3, Math.min(1, dt * 2)); camera.up.set(0, 1, 0); camera.lookAt(c.x, c.y + 3, c.z); camera.fov += (55 - camera.fov) * Math.min(1, dt * 2); camera.updateProjectionMatrix(); M.fp(false); return; }
     M.fp(G.cam === 1);
     if (G.cam === 1) { camera.position.copy(pos).addScaledVector(f, 2.3).addScaledVector(u, 1.12); camera.up.copy(u); m4.makeBasis(r, u, f.clone().negate()); camera.quaternion.setFromRotationMatrix(m4); if (J.mode === 'air') camera.rotateX((J.aoa || 0) + (Math.random() - 0.5) * (J.buf || 0) * 0.01); camera.rotateY(-G.orbit); camera.rotateX(-0.06 - G.orbitP * 0.8);

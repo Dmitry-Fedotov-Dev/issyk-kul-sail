@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { clamp, smooth } from './sim.js';
 import { makeDeckWater } from './deckwater.js';
+import { navLight, updateLights } from './navlights.js';
 
 const L0 = -3.55, LEN = 7.0, BMAX = 1.16;
 const zAt = (s) => L0 + LEN * s;
@@ -215,7 +216,12 @@ export function makeBoat(opts = {}) {
   tilt.add(new THREE.LineSegments(tellG, new THREE.LineBasicMaterial({ vertexColors: true }))); const tp = tellG.attributes.position;
   const tex = sailTexture(accent, opts.text ?? 'KGZ 7'), cloth = clothMaterial(tex);
   const main = sailMesh(cloth), jib = sailMesh(cloth); tilt.add(main, jib);
-  root.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  // ходовые огни (МППСС): бортовые на носовом релинге -- левый красный, правый зелёный; белый кормовой на корме;
+  // трёхцветный топовый на клотике мачты. Светятся ярче белого -- свечение кадра даёт им ореол
+  const nav = [navLight(0xff2a1a, { r: 0.045 }), navLight(0x19ff6a, { r: 0.045 }), navLight(0xfff4e0, { r: 0.04, size: 0.022 }), navLight(0xfff4e0, { r: 0.05, size: 0.032, power: 7 })];
+  nav[0].position.set(-0.38, sb + 0.56, zAt(0.1)); nav[1].position.set(0.38, sb + 0.56, zAt(0.1)); nav[2].position.set(0, sheer(0.99) + 0.6, zAt(0.99) - 0.02); nav[3].position.set(0, MH + MB + 0.05, MZ);
+  for (const l of nav) tilt.add(l);
+  root.traverse((o) => { if (o.isMesh && !o.parent.userData.nav) { o.castShadow = true; o.receiveShadow = true; } });
   const mp = main.geometry.attributes.position, jp = jib.geometry.attributes.position, shp = sheetG.attributes.position;
   let ft = Math.random() * 10;
 
@@ -250,6 +256,7 @@ export function makeBoat(opts = {}) {
     for (let k = 0; k < 2; k++) { const sd = k ? 1 : -1, bx = sd * 0.86, by = 3.1, bz = MZ + 0.27, w1 = Math.sin(ft * 1.7 + k * 2) * 0.05, w2 = Math.sin(ft * 2.3 + k) * 0.09, dr = (1 - fa) * 0.3;
       tp.setXYZ(k * 4, bx, by, bz); tp.setXYZ(k * 4 + 1, bx + dx * 0.2 + dz * w1, by - dr * 0.2, bz + dz * 0.2 - dx * w1); tp.setXYZ(k * 4 + 2, bx + dx * 0.2 + dz * w1, by - dr * 0.2, bz + dz * 0.2 - dx * w1); tp.setXYZ(k * 4 + 3, bx + dx * 0.42 + dz * w2, by - dr * 0.5, bz + dz * 0.42 - dx * w2); }
     tp.needsUpdate = true; wet.time.value = t;
+    updateLights(nav, t, b.capsized ? 0 : 1);
   }
   return { root, update, water: wet.dw };
 }

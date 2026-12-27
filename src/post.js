@@ -12,13 +12,43 @@ import * as THREE from 'three';
 // Комикс-обработке нужен WebGL2 и запись в буфер с плавающей точкой. Проверяем на контексте самой игры.
 export function postSupported(gl) { return !!gl && !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float')); }
 
+// Свет и воздух (шесть приёмов «как в кино», вписанных в комикс):
+//   - свечение (bloom): всё, что ярче белого, -- огни яхты и самолёта, окна, солнечная дорожка -- мягко расплывается
+//     ореолом. Ярких точек выделяется четверть кадра, размывается в уменьшенном буфере, поэтому проход дешёвый;
+//   - объёмный свет: лучи от солнца в дымке. Из точки экрана шагаем к солнцу и считаем, сколько по пути открытого неба
+//     (по карте глубины): гора, парус, крыло дают тень-просвет, лучи расходятся веером. Тоже в уменьшенном буфере;
+//   - цвет: тёплые блики, холодные тени -- светлое тянем к золотистому, тёмное к сине-голубому (ночью только холод).
+const VQ = 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }';
 export function makePost(renderer) {
   const depth = new THREE.DepthTexture(4, 4); depth.type = THREE.UnsignedIntType;
   const rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthTexture: depth, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, stencilBuffer: false });
-  const u = { tC: { value: rt.texture }, tD: { value: depth }, uPx: { value: new THREE.Vector2(1, 1) }, uNF: { value: new THREE.Vector2(0.5, 3e5) }, uK: { value: 1 }, uInk: { value: 1 }, uSunP: { value: new THREE.Vector3(0.5, 0.5, 0) }, uSunC: { value: new THREE.Vector3(1, 0.93, 0.78) }, uSpy: { value: 0 }, uSpyB: { value: 0 } };
+  const lo = () => new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false, stencilBuffer: false });
+  const rtA = lo(), rtB = lo();
+  const u = { tC: { value: rt.texture }, tD: { value: depth }, tG: { value: rtA.texture }, uPx: { value: new THREE.Vector2(1, 1) }, uNF: { value: new THREE.Vector2(0.5, 3e5) }, uK: { value: 1 }, uInk: { value: 1 }, uSunP: { value: new THREE.Vector3(0.5, 0.5, 0) }, uSunC: { value: new THREE.Vector3(1, 0.93, 0.78) }, uSpy: { value: 0 }, uSpyB: { value: 0 },
+    uBloom: { value: 0 }, uRays: { value: 0 }, uGrade: { value: new THREE.Vector2(0, 0) } };
+  // общие для проходов свечения: исходный кадр, глубина, шаг пикселя уменьшенного буфера, солнце на экране
+  const g = { tC: { value: rt.texture }, tD: { value: depth }, tS: { value: rtA.texture }, uLPx: { value: new THREE.Vector2(1, 1) }, uDir: { value: new THREE.Vector2(1, 0) }, uNF: u.uNF, uSunP: u.uSunP, uRays: u.uRays, uThr: { value: 2.2 } };
+  const pass = (fs) => new THREE.ShaderMaterial({ uniforms: g, depthTest: false, depthWrite: false, vertexShader: VQ, fragmentShader: 'precision highp float; varying vec2 vUv; uniform sampler2D tC, tD, tS; uniform vec2 uLPx, uDir, uNF; uniform vec3 uSunP; uniform float uRays, uThr;\n' + fs });
+  // 1) выборка ярких точек (4 отсчёта на пиксель четверти кадра) и маска открытого неба для лучей
+  const mExtract = pass(`void main(){ vec2 o=uLPx*0.25; vec3 c=vec3(0.); float sky=0.;
+  for(int i=0;i<4;i++){ vec2 q=vUv+vec2(i==1||i==3?o.x:-o.x, i>1?o.y:-o.y); vec3 s=texture2D(tC,q).rgb; float l=max(s.r,max(s.g,s.b));
+    c+=s*(max(l-uThr,0.)/max(l,1e-3)); sky+=step(0.9999,texture2D(tD,q).x)*smoothstep(0.85,2.2,l); } // лучи дают только яркие места неба у солнца  // мягкий порог: светится только то, что ярче белого
+  // источник лучей -- открытое небо (и вода: она тоже не пишет глубину) возле солнца: чем ближе к диску, тем ярче
+  vec2 asp=vec2(uLPx.y/uLPx.x,1.); float ls=length((vUv-uSunP.xy)*asp);
+  gl_FragColor=vec4(min(c*0.25,vec3(24.)), sky*0.25*(exp(-ls*4.)+0.25*exp(-ls*1.2))); }`);
+  // 2) размытие по одной оси (9 отсчётов гауссом); в альфу -- лучи: шаги от точки к солнцу по маске неба
+  const mBlur = pass(`void main(){ const float W0=0.2270, W1=0.1946, W2=0.1216, W3=0.0541, W4=0.0162; vec2 d=uDir*uLPx*1.6;
+  vec4 c4=texture2D(tS,vUv)*W0; c4+=(texture2D(tS,vUv+d)+texture2D(tS,vUv-d))*W1; c4+=(texture2D(tS,vUv+2.*d)+texture2D(tS,vUv-2.*d))*W2;
+  c4+=(texture2D(tS,vUv+3.*d)+texture2D(tS,vUv-3.*d))*W3; c4+=(texture2D(tS,vUv+4.*d)+texture2D(tS,vUv-4.*d))*W4;
+  vec3 c=c4.rgb; float r=c4.a; // во втором проходе (по вертикали) размывается и альфа -- лучи без зерна
+  if(uDir.x>0.5 && uRays>0.001){ vec2 asp=vec2(uLPx.y/uLPx.x,1.), dv=uSunP.xy-vUv; float len=length(dv*asp); vec2 st=dv*min(1.,0.9/max(len,1e-3))/28.;
+    float j=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453); vec2 q=vUv+st*j; float acc=0., w=1.;
+    for(int i=0;i<28;i++){ acc+=texture2D(tS,q).a*w; w*=0.955; q+=st; }
+    r=acc/12.*exp(-len*0.6); }
+  gl_FragColor=vec4(c, r); }`);
   const mat = new THREE.ShaderMaterial({ uniforms: u, depthTest: false, depthWrite: false,
-    vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }',
-    fragmentShader: `precision highp float; uniform sampler2D tC, tD; uniform vec2 uPx, uNF; uniform float uK, uInk, uSpy, uSpyB; uniform vec3 uSunP, uSunC; varying vec2 vUv;
+    vertexShader: VQ,
+    fragmentShader: `precision highp float; uniform sampler2D tC, tD, tG; uniform vec2 uPx, uNF, uGrade; uniform float uK, uInk, uSpy, uSpyB, uBloom, uRays; uniform vec3 uSunP, uSunC; varying vec2 vUv;
 float Z(vec2 uv){ float d=texture2D(tD,uv).x; return uNF.x*uNF.y/(uNF.y-d*(uNF.y-uNF.x)); }
 float L(vec2 uv){ vec3 c=texture2D(tC,uv).rgb; c=c/(1.+c); return dot(c,vec3(0.3,0.59,0.11)); }
 void main(){
@@ -44,7 +74,13 @@ void main(){
     // цел-шейдинг: яркость ступенями (4 тона), примешано на треть -- плоские пятна света и тени, цвет не трогаем
     float lq=max(dot(col/(1.+col),vec3(0.3,0.59,0.11)),1e-3), st=(floor(lq*4.+0.5)+0.15)/4.; col*=mix(1.,clamp(st/lq,0.6,1.5),0.33*mix(0.6,1.,nearK)); }
   col=mix(vec3(dot(col,vec3(0.3,0.59,0.11))),col,1.12);              // цвет плотнее
+  // тёплые блики, холодные тени: по яркости после сжатия -- светлое золотится, тёмное голубеет; uGrade.x -- сила,
+  // uGrade.y -- доля тепла (днём 1, ночью 0: при луне тёплых бликов не бывает)
+  if(uGrade.x>0.){ vec3 cm=col/(1.+col); float lg=dot(cm,vec3(0.3,0.59,0.11)), wS=1.-smoothstep(0.06,0.42,lg), wH=smoothstep(0.38,0.85,lg);
+    col*=mix(vec3(1.), vec3(0.86,0.95,1.14), wS*uGrade.x); col*=mix(vec3(1.), vec3(1.10,1.02,0.88), wH*uGrade.x*uGrade.y); }
   col=mix(col, vec3(0.012,0.016,0.03), min(1.,ink*uInk*1.15)); // обводка чуть плотнее
+  // свечение и лучи из уменьшенного буфера: ореол ложится поверх туши -- огонь светится и через контур
+  if(uBloom>0.||uRays>0.){ vec4 gl=texture2D(tG,vUv); col+=gl.rgb*uBloom; col+=uSunC*gl.a*uRays; }
   // Солнце в кадре: засветка объектива. Ореол, лучи, большое кольцо-гало и цепочка бликов-кругов по линии от солнца
   // через центр кадра. Если солнце закрыто парусом или горой (по карте глубины), блики гаснут, остаётся слабый ореол.
   if(uSunP.z>0.003){ vec2 sp=uSunP.xy, asp=vec2(uPx.y/uPx.x,1.), dv=(U-sp)*asp; float len=length(dv), an=atan(dv.y,dv.x);
@@ -73,10 +109,18 @@ void main(){
   return { get ok() { return ok; }, setSun(x, y, a, c) { u.uSunP.value.set(x, y, a); if (c) u.uSunC.value.set(c.x, 0.12 + 0.88 * c.y, 0.08 + 0.92 * c.z); }, // засветка -- цвета солнца: на закате оранжевая
     setSpy(a, b) { u.uSpy.value = a; u.uSpyB.value = b; },
     setInk(k) { u.uInk.value = k; }, // плотность обводки: в горах с воздуха -- тоньше (иначе гребни и склоны тонут в туши)
-    resize() { renderer.getDrawingBufferSize(size); rt.setSize(Math.max(2, size.x), Math.max(2, size.y)); u.uPx.value.set(1 / size.x, 1 / size.y); u.uK.value = Math.max(0.75, size.y / 720); checked = false; },
+    // свет и воздух: bloom -- сила свечения, rays -- сила лучей, grade -- [сила тёплого/холодного, доля тепла]
+    setLight(bloom, rays, grade, warm) { u.uBloom.value = bloom; u.uRays.value = rays; u.uGrade.value.set(grade, warm); },
+    resize() { renderer.getDrawingBufferSize(size); rt.setSize(Math.max(2, size.x), Math.max(2, size.y)); u.uPx.value.set(1 / size.x, 1 / size.y); u.uK.value = Math.max(0.75, size.y / 720); checked = false;
+      const lw = Math.max(2, Math.round(size.x / 4)), lh = Math.max(2, Math.round(size.y / 4)); rtA.setSize(lw, lh); rtB.setSize(lw, lh); g.uLPx.value.set(1 / lw, 1 / lh); },
     render(sc, camera) {
       if (!ok) { renderer.render(sc, camera); return; }
       renderer.setRenderTarget(rt); renderer.render(sc, camera);
       if (!checked) { checked = true; const gl = renderer.getContext(); if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) { ok = false; renderer.setRenderTarget(null); rt.dispose(); renderer.render(sc, camera); return; } } // устройство не умеет такой буфер -- рисуем напрямую
-      renderer.setRenderTarget(null); u.uNF.value.set(camera.near, camera.far); renderer.render(scene, cam); } };
+      u.uNF.value.set(camera.near, camera.far);
+      if (u.uBloom.value > 0 || u.uRays.value > 0) { // четверть кадра: яркое и небо -> размытие по X (+лучи) -> по Y
+        quad.material = mExtract; renderer.setRenderTarget(rtA); renderer.render(scene, cam);
+        quad.material = mBlur; g.tS.value = rtA.texture; g.uDir.value.set(1, 0); renderer.setRenderTarget(rtB); renderer.render(scene, cam);
+        g.tS.value = rtB.texture; g.uDir.value.set(0, 1); renderer.setRenderTarget(rtA); renderer.render(scene, cam); quad.material = mat; }
+      renderer.setRenderTarget(null); renderer.render(scene, cam); } };
 }

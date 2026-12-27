@@ -3,6 +3,7 @@
 // длинные наплывы от крыла до кабины, двигатели в гондолах по бокам под наплывами, один киль, цельноповоротный
 // стабилизатор. Окраска ВКС: серо-голубой камуфляж, светлый низ, красные звёзды и бортовой номер.
 import * as THREE from 'three';
+import { navLight, updateLights } from './navlights.js';
 
 const std = (c, r = 0.55, m = 0.15) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m, envMapIntensity: 0.8 });
 const mesh = (g, m, p, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); p.add(o); return o; };
@@ -65,10 +66,21 @@ export function makeJet() {
   const glows = [-1, 1].map((sx) => { const m = mesh(new THREE.ConeGeometry(0.22, 1.6, 10, 1, true), glowM, air, sx * 0.72, -0.18, 6.4); m.rotation.x = -Math.PI / 2; return m; });
   // лётчики: два шлема под фонарём
   for (const [z, y] of [[-2.3, 0.95], [-0.9, 1.08]]) { mesh(new THREE.SphereGeometry(0.17, 10, 8), std(0xe8e8e8, 0.4), air, 0, y, z); mesh(new THREE.BoxGeometry(0.22, 0.07, 0.05), std(0x223344, 0.2, 0.5), air, 0, y, z - 0.16); }
-  root.traverse((o) => { if (o.isMesh) { o.castShadow = true; } });
+  // огни: на законцовках -- левый красный, правый зелёный и белые стробы (двойная вспышка), белый на киле,
+  // красный проблесковый маяк сверху и снизу фюзеляжа, фара на передней стойке (горит, пока выпущено шасси)
+  const nav = [navLight(0xff2a1a, { r: 0.06 }), navLight(0x19ff6a, { r: 0.06 }), navLight(0xfff4e0, { r: 0.05, size: 0.022 }),
+    navLight(0xffffff, { r: 0.05, mode: 'strobe', size: 0.05, power: 10 }), navLight(0xffffff, { r: 0.05, mode: 'strobe', size: 0.05, power: 10, phase: 0.02 }),
+    navLight(0xff1a10, { r: 0.07, mode: 'beacon', size: 0.04, power: 9 }), navLight(0xff1a10, { r: 0.07, mode: 'beacon', size: 0.04, power: 9, phase: 0.55 })];
+  nav[0].position.set(-5.45, 0.2, 1.2); nav[1].position.set(5.45, 0.2, 1.2); nav[2].position.set(0, 2.72, 5.45); nav[3].position.set(-5.45, 0.2, 1.9); nav[4].position.set(5.45, 0.2, 1.9);
+  nav[5].position.set(0, 0.82, 0.6); nav[6].position.set(0, -0.6, 0.4); for (const l of nav) air.add(l);
+  const land = navLight(0xfff6e8, { r: 0.09, size: 0.06, power: 12 }); land.position.set(0, -0.55, -3.75); gear.add(land);
+  glowM.color.setRGB(2.6, 1.3, 0.55); // сопла на режиме светятся ярче белого -- тёплый ореол
+  root.traverse((o) => { if (o.isMesh && !o.parent.userData.nav) { o.castShadow = true; } });
+  let gearK = 1;
   return {
+    tick(t) { updateLights(nav, t, air.visible ? 1 : 0); updateLights([land], t, gearK > 0.9 && air.visible ? 1 : 0); }, // огни -- каждый кадр
     root,
-    setGear(k) { gear.scale.setScalar(Math.max(0.001, k)); gear.visible = k > 0.02; },
+    setGear(k) { gearK = k; gear.scale.setScalar(Math.max(0.001, k)); gear.visible = k > 0.02; },
     setThrust(k) { glowM.opacity = 0.05 + 0.4 * k * k; for (const g of glows) g.scale.set(1, 0.6 + k * 0.8, 1); },
     fp(on) { air.visible = !on; },
   };

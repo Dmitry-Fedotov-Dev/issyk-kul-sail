@@ -7,7 +7,7 @@ import { makeJetMode } from './jetmode.js';
 import { makeBeach } from './beach.js';
 import { Boat, Wind, Waves, PRESETS, DEG, KN, clamp, wrapPi, smooth, pointOfSail, aiControl } from './sim.js';
 import { DEM } from './demdata.js';
-import { applyQuality, applyQualityAsync, loadHeight, loadDem, makeDemTerrain, makeSky, makeTerrain, makeFarTerrain, makeWater, makeShore, makeMark, SUN, HAZE, ENV, MAP } from './world.js';
+import { applyQuality, applyQualityAsync, loadHeight, loadDem, makeDemTerrain, makeSky, makeTerrain, makeFarTerrain, makeWater, makeShore, makeMark, SUN, HAZE, ENV, MAP, REFL } from './world.js';
 import { makeBoat } from './boatmodel.js';
 import { makeSpray, makeWake, WAKE_LIGHT } from './fx.js';
 import { makeAudio } from './audio.js';
@@ -17,6 +17,7 @@ import { makeParaMode } from './paramode.js';
 import { makeShoreArt } from './shoreart.js';
 import { makeCorridorArt } from './corridorart.js';
 import { makePost, postSupported } from './post.js';
+import { makeReflection } from './reflect.js';
 import { RIVER_HOLES } from './rivermode.js';
 import { makeJailoo } from './jailoo.js';
 import { FAR_PX } from './corridorart.js';
@@ -45,6 +46,7 @@ const GL2 = (() => { try { return canvas.getContext('webgl2', { antialias: false
 const POST_OK = postSupported(GL2);
 const renderer = GL2 ? new THREE.WebGLRenderer({ canvas, context: GL2, antialias: false }) : new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 const post = POST_OK ? makePost(renderer) : null;
+const refl = POST_OK ? makeReflection(renderer, REFL) : null; // отражения в озере -- только там, где есть буфер с плавающей точкой
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.08;
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const TOUCH = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
@@ -66,7 +68,7 @@ const pmrem = new THREE.PMREMGenerator(renderer), envRT = new THREE.WebGLCubeRen
 let envTex = null;
 function updateEnv(sky) { const m = sky.material; envScene.add(sky); m.uniforms.uEnvW.value = 1; sky.position.set(0, 0, 0); envCam.update(renderer, envScene); m.uniforms.uEnvW.value = 0; scene.add(sky);
   const old = envTex; envTex = pmrem.fromCubemap(envRT.texture).texture; scene.environment = envTex; if (old) old.dispose(); }
-function resize() { const w = window.innerWidth, h = window.innerHeight; if (G) G.spray.uniforms.uScale.value = (h * pixelRatio) / (2 * Math.tan((camera.fov * Math.PI) / 360)); renderer.setPixelRatio(pixelRatio); if (post) setTimeout(() => post.resize(), 0); renderer.setSize(w, h, false); { const d = renderer.getDrawingBufferSize(new THREE.Vector2()); setRidgeRes(d.x, d.y); if (G) G.bufH = d.y; FAR_PX.value = 1.3 * d.y / (2 * Math.tan((camera.fov * Math.PI) / 360)); } camera.aspect = w / h; camera.updateProjectionMatrix(); }
+function resize() { const w = window.innerWidth, h = window.innerHeight; if (G) G.spray.uniforms.uScale.value = (h * pixelRatio) / (2 * Math.tan((camera.fov * Math.PI) / 360)); renderer.setPixelRatio(pixelRatio); if (post) setTimeout(() => { post.resize(); if (refl) refl.resize(); }, 0); renderer.setSize(w, h, false); { const d = renderer.getDrawingBufferSize(new THREE.Vector2()); setRidgeRes(d.x, d.y); if (G) G.bufH = d.y; FAR_PX.value = 1.3 * d.y / (2 * Math.tan((camera.fov * Math.PI) / 360)); } camera.aspect = w / h; camera.updateProjectionMatrix(); }
 window.addEventListener('resize', resize);
 // Браузер может отобрать у вкладки графику: открыто много вкладок с WebGL, кончилась видеопамять, сбросился драйвер.
 // Вернул -- перезапускаем страницу (ссылка друга в адресе сохраняется, если загрузка не дошла до конца). Не вернул за
@@ -648,7 +650,12 @@ function loop(now) {
     const off = Math.max(0, Math.max(Math.abs(sx - 0.5), Math.abs(sy - 0.5)) - 0.5), a = f > 0.05 ? ENV.uSunI.value * (1 - ENV.uStorm.value) * smooth(0.05, 0.35, f) * Math.exp(-off * 3.5) : 0;
     // блик объектива -- по силе солнца: в зените ярче, к горизонту, когда свет проходит толщу воздуха, почти гаснет
     const X = ENV.uSunX.value; post.setSun(sx, sy, (G.mode === 'menu' ? a * 0.6 : a) * X * X * 0.25, ENV.uSunCol.value);
+    // свет и воздух: лучи в дымке -- когда смотрим в сторону солнца (и чуть мимо него), ярче на заре и в лёгкой мгле,
+    // в шторм и ночью гаснут; свечение огней -- всегда; тёплые блики и холодные тени -- днём сильнее, ночью только холод
+    const day = ENV.uDay.value, st = ENV.uStorm.value, rk = ENV.uSunI.value * (1 - st) * smooth(-0.25, 0.55, f) * smooth(-0.03, 0.06, ENV.uSun.value.y) * (1 + 0.9 * ENV.uDusk.value);
+    post.setLight(quality > 0 ? 0.55 : 0.4, (quality > 0 ? 0.3 : 0.2) * rk, 0.6 * (0.55 + 0.45 * day) * (1 - 0.5 * st), day);
   }
+  if (refl) refl.render(scene, camera, [G.water.mesh, G.sky, G.stars.mesh], quality >= 2); // зеркало -- на высшей ступени графики
   if (post) post.render(scene, camera); else renderer.render(scene, camera);
   G.frame++;
 }
