@@ -640,6 +640,8 @@ void main(){ vec2 o=vO; float dist=length(vW-cameraPosition);
   g=mix(g,gf,smoothstep(0.30,0.5,max(gu.x,gu.y)));
   // размер пикселя на воде в метрах. У горизонта взгляд скользит по воде, и один пиксель накрывает сотни метров:
   // волна короче этого уже не видна как волна, а только рябит. Такие волны плавно убираем из нормали.
+  // правильная синусоида, на которую приходится меньше ~4 пикселей, даёт муар: с высоты -- концентрические дуги
+  // вокруг камеры (шаг пикселя растёт с расстоянием). Поэтому волну гасим уже с 11 пикселей на длину и до 4
   float pxw=length(fwidth(o));
   vec2 sl=vec2(0.); float crest=0., hh=0.;
   // Вдали сумма десяти волн -- правильный повторяющийся узор (с высоты -- «сетка»). Там фазы и высоты волн плавно
@@ -647,7 +649,7 @@ void main(){ vec2 o=vO; float dist=length(vW-cameraPosition);
   // совпадает с геометрией и с физикой
   float wk=smoothstep(180.,900.,dist), pn1=vnoise(o*0.0042+1.3)-0.5, pn2=vnoise(o*0.0019+5.9)-0.5;
   for(int i=0;i<${NWAVES};i++){ vec4 w=uWave[i]; float fi=float(i), L=6.2832/w.z, ph=w.z*dot(w.xy,o)-sqrt(9.81*w.z)*uTime+wk*6.2832*(pn1*cos(fi*2.1)+pn2*sin(fi*1.3))*1.6;
-    float f=att*(1.-smoothstep(L*180.,L*520.,dist))*clamp(L*3./pxw,0.,1.)*(1.+wk*1.3*(pn1*sin(fi*1.7)-pn2*cos(fi*2.9))); float c=cos(ph), s=sin(ph);
+    float f=att*(1.-smoothstep(L*180.,L*520.,dist))*smoothstep(3.5,9.,L/pxw)*(1.+wk*1.3*(pn1*sin(fi*1.7)-pn2*cos(fi*2.9))); float c=cos(ph), s=sin(ph);
     sl+=w.xy*(w.w*w.z*c*f); crest+=w.w*w.z*s*f; hh+=w.w*s*f; }
   // фактура: пять октав ряби, гребни вытянуты поперёк ветра и бегут по нему; в порыве рябь грубее
   float rip=clamp((uWind*g-0.6)/8.,0.08,1.25)*att; vec2 wd=uWindDir, wp=vec2(-wd.y,wd.x);
@@ -656,8 +658,14 @@ void main(){ vec2 o=vO; float dist=length(vW-cameraPosition);
     float ra=fi*2.399+0.6, cr=cos(ra), sr=sin(ra); vec2 bq=vec2((ow.x-cph*uTime)*fq, ow.y*fq*0.42);
     vec3 nd=noised(vec2(cr*bq.x-sr*bq.y, sr*bq.x+cr*bq.y)+fi*19.7+vec2(sin(fi*3.1),cos(fi*2.3))*uTime*0.05);
     vec2 gb=vec2(cr*nd.y+sr*nd.z, -sr*nd.y+cr*nd.z); // градиент обратно в оси ветра
-    float f=(1.-smoothstep(90./fq,340./fq,dist))*clamp(3./(fq*pxw),0.,1.); ds+=(wd*gb.x+wp*gb.y*0.42)*am*f; nh+=(nd.x-0.5)*am*f; fq*=2.13; am*=0.86; }
+    float f=(1.-smoothstep(90./fq,340./fq,dist))*smoothstep(1.2,3.5,1./(fq*pxw)); ds+=(wd*gb.x+wp*gb.y*0.42)*am*f; nh+=(nd.x-0.5)*am*f; fq*=2.13; am*=0.86; }
   sl+=ds*0.105*rip;
+  // дальняя фактура: волны вдали погашены (муар), вместо них -- шум крупных масштабов (24, 70, 200 м), вытянутый поперёк
+  // ветра и бегущий по нему. Шум не периодичен -- ни сетки, ни дуг; гасится только когда период мельче пикселей
+  { vec2 fs=vec2(0.); float fa=1., per=24.;
+    for(int i=0;i<3;i++){ float fi=float(i); vec2 q=vec2((ow.x-uTime*sqrt(per)*1.1)/per, ow.y/(per*1.7))+fi*7.3; vec3 nd=noised(q);
+      float k=smoothstep(2.5,7.,per/pxw)*smoothstep(150.,600.,dist); fs+=(wd*nd.y+wp*nd.z/1.7)*fa*k; fa*=0.62; per*=2.9; }
+    sl+=fs*0.11*clamp(uWind*g/7.,0.35,1.6)*att; }
   // клин за кормой -- только мягкий уклон в нормали: он виден в отражении неба, как на настоящей воде, и не рисует полос
   vec3 kw=kelvin(o)*att; kw.yz*=min(1.,0.16/max(length(kw.yz),1e-3)); sl+=kw.yz;
   // пена: кружево у корпуса, расходящиеся усы и бурун за кормой
