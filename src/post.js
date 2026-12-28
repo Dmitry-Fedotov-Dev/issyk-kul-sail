@@ -25,7 +25,7 @@ export function makePost(renderer) {
   const lo = () => new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false, stencilBuffer: false });
   const rtA = lo(), rtB = lo();
   const u = { tC: { value: rt.texture }, tD: { value: depth }, tG: { value: rtA.texture }, uPx: { value: new THREE.Vector2(1, 1) }, uNF: { value: new THREE.Vector2(0.5, 3e5) }, uK: { value: 1 }, uInk: { value: 1 }, uSunP: { value: new THREE.Vector3(0.5, 0.5, 0) }, uSunC: { value: new THREE.Vector3(1, 0.93, 0.78) }, uSpy: { value: 0 }, uSpyB: { value: 0 },
-    uBloom: { value: 0 }, uRays: { value: 0 }, uGrade: { value: new THREE.Vector2(0, 0) } };
+    uBloom: { value: 0 }, uRays: { value: 0 }, uGrade: { value: new THREE.Vector2(0, 0) }, uMB: { value: 0 }, uIVP: { value: new THREE.Matrix4() }, uPVP: { value: new THREE.Matrix4() } };
   // общие для проходов свечения: исходный кадр, глубина, шаг пикселя уменьшенного буфера, солнце на экране
   const g = { tC: { value: rt.texture }, tD: { value: depth }, tS: { value: rtA.texture }, uLPx: { value: new THREE.Vector2(1, 1) }, uDir: { value: new THREE.Vector2(1, 0) }, uNF: u.uNF, uSunP: u.uSunP, uRays: u.uRays, uThr: { value: 2.2 } };
   const pass = (fs) => new THREE.ShaderMaterial({ uniforms: g, depthTest: false, depthWrite: false, vertexShader: VQ, fragmentShader: 'precision highp float; varying vec2 vUv; uniform sampler2D tC, tD, tS; uniform vec2 uLPx, uDir, uNF; uniform vec3 uSunP; uniform float uRays, uThr;\n' + fs });
@@ -48,13 +48,19 @@ export function makePost(renderer) {
   gl_FragColor=vec4(c, r); }`);
   const mat = new THREE.ShaderMaterial({ uniforms: u, depthTest: false, depthWrite: false,
     vertexShader: VQ,
-    fragmentShader: `precision highp float; uniform sampler2D tC, tD, tG; uniform vec2 uPx, uNF, uGrade; uniform float uK, uInk, uSpy, uSpyB, uBloom, uRays; uniform vec3 uSunP, uSunC; varying vec2 vUv;
+    fragmentShader: `precision highp float; uniform sampler2D tC, tD, tG; uniform vec2 uPx, uNF, uGrade; uniform float uK, uInk, uSpy, uSpyB, uBloom, uRays, uMB; uniform mat4 uIVP, uPVP; uniform vec3 uSunP, uSunC; varying vec2 vUv;
 float Z(vec2 uv){ float d=texture2D(tD,uv).x; return uNF.x*uNF.y/(uNF.y-d*(uNF.y-uNF.x)); }
 float L(vec2 uv){ vec3 c=texture2D(tC,uv).rgb; c=c/(1.+c); return dot(c,vec3(0.3,0.59,0.11)); }
 void main(){
   // подзорная труба: r -- расстояние от центра в радиусах окуляра (круг 92% меньшей стороны экрана); бочка поджимает края
   vec2 U=vUv; float spr=0.; if(uSpy>0.){ vec2 wh=1./uPx; vec2 d=(vUv-0.5)*wh/(0.46*min(wh.x,wh.y)); spr=length(d); U=0.5+(vUv-0.5)*(1.-0.07*uSpy*min(spr*spr,1.3)); }
-  vec3 col=texture2D(tC,U).rgb; float zc=Z(U), solid=step(zc,uNF.y*0.9);
+  // размытие в движении: по глубине восстанавливаем точку мира (координаты -- от камеры, иначе точности float не хватит),
+  // проецируем матрицей прошлого кадра и размываем вдоль пути. Своё судно едет вместе с камерой -- ближе 25 м не размываем
+  float zc=Z(U), solid=step(zc,uNF.y*0.9); vec3 col;
+  vec2 mv=vec2(0.); if(uMB>0.){ vec4 wp=uIVP*vec4(U*2.-1., texture2D(tD,U).x*2.-1., 1.); wp/=wp.w; vec4 pp=uPVP*wp;
+    if(pp.w>0.){ mv=(U-(pp.xy/pp.w*0.5+0.5))*uMB*smoothstep(25.,60.,zc); float ml=length(mv/uPx); if(ml>36.) mv*=36./ml; } }
+  if(dot(mv/uPx,mv/uPx)>1.5){ vec3 a=vec3(0.); for(int i=0;i<10;i++){ a+=texture2D(tC,U+mv*((float(i)+0.5)/10.-0.5)).rgb; } col=a/10.; }
+  else col=texture2D(tC,U).rgb;
   // толщина линии: вблизи жирнее, вдали тоньше (иначе дальний берег и горы тонут в туши)
   // ближний план (лодка, причал) -- жирная линия; уже с 200-500 м -- тонкая, как тушь хребтов, иначе мелкие тополя
   // и дома на берегу тонут в обводке
@@ -70,7 +76,7 @@ void main(){
     float g=length(vec2(a-b,c2-d)); ink=max(ink, smoothstep(0.10,0.26,g)*0.5*nearK);
     // штриховка в тенях
     float lum=L(U), h=step(0.55,fract((gl_FragCoord.x+gl_FragCoord.y)/(5.*uK)));
-    col*=1.-0.3*h*smoothstep(0.18,0.05,lum)*nearK;
+    col*=1.-0.3*h*smoothstep(0.18,0.05,lum)*(1.-smoothstep(40.,150.,zc))*(1.-smoothstep(0.5,3.,length(mv/uPx))); // штриховка привязана к экрану: вдали и в движении она ползёт по миру и мерцает -- только вблизи и в покое
     // цел-шейдинг: яркость ступенями (4 тона), примешано на треть -- плоские пятна света и тени, цвет не трогаем
     float lq=max(dot(col/(1.+col),vec3(0.3,0.59,0.11)),1e-3), st=(floor(lq*4.+0.5)+0.15)/4.; col*=mix(1.,clamp(st/lq,0.6,1.5),0.33*mix(0.6,1.,nearK)); }
   col=mix(vec3(dot(col,vec3(0.3,0.59,0.11))),col,1.12);              // цвет плотнее
@@ -105,7 +111,7 @@ void main(){
   #include <colorspace_fragment>
 }` });
   const scene = new THREE.Scene(), cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat); quad.frustumCulled = false; scene.add(quad);
-  let ok = true, checked = false; const size = new THREE.Vector2();
+  let ok = true, checked = false, mbK = 0, havePrev = false; const size = new THREE.Vector2(), cP = new THREE.Vector3(), pPos = new THREE.Vector3(), mV = new THREE.Matrix4(), mT = new THREE.Matrix4(), pVP = new THREE.Matrix4();
   return { get ok() { return ok; }, setSun(x, y, a, c) { u.uSunP.value.set(x, y, a); if (c) u.uSunC.value.set(c.x, 0.12 + 0.88 * c.y, 0.08 + 0.92 * c.z); }, // засветка -- цвета солнца: на закате оранжевая
     setSpy(a, b) { u.uSpy.value = a; u.uSpyB.value = b; },
     setInk(k) { u.uInk.value = k; }, // плотность обводки: в горах с воздуха -- тоньше (иначе гребни и склоны тонут в туши)
@@ -114,8 +120,15 @@ void main(){
     resize() { renderer.getDrawingBufferSize(size); rt.setSize(Math.max(2, size.x), Math.max(2, size.y)); u.uPx.value.set(1 / size.x, 1 / size.y); u.uK.value = Math.max(0.75, size.y / 720); checked = false;
       // буфер свечения -- ~200 строк при любом разрешении: на плотном экране (2560x1440) четверть кадра была дорогой, а ореол мягкий и так
       const dv = Math.max(4, Math.round(size.y / 200)), lw = Math.max(2, Math.round(size.x / dv)), lh = Math.max(2, Math.round(size.y / dv)); rtA.setSize(lw, lh); rtB.setSize(lw, lh); g.uLPx.value.set(1 / lw, 1 / lh); },
+    // размытие в движении: k -- выдержка в долях кадра (0 -- выключено)
+    setMotion(k) { mbK = k; },
     render(sc, camera) {
       if (!ok) { renderer.render(sc, camera); return; }
+      { camera.updateMatrixWorld(); cP.setFromMatrixPosition(camera.matrixWorld); const jump = havePrev && cP.distanceTo(pPos) > 150; // скачок камеры (телепорт) -- без размытия
+        mV.copy(camera.matrixWorld).setPosition(0, 0, 0).invert();
+        u.uIVP.value.multiplyMatrices(camera.projectionMatrix, mV).invert();
+        u.uPVP.value.copy(pVP).multiply(mT.makeTranslation(cP.x, cP.y, cP.z));
+        u.uMB.value = havePrev && !jump && u.uSpy.value === 0 ? mbK : 0; pVP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); pPos.copy(cP); havePrev = true; }
       renderer.setRenderTarget(rt); renderer.render(sc, camera);
       if (!checked) { checked = true; const gl = renderer.getContext(); if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) { ok = false; renderer.setRenderTarget(null); rt.dispose(); renderer.render(sc, camera); return; } } // устройство не умеет такой буфер -- рисуем напрямую
       u.uNF.value.set(camera.near, camera.far);

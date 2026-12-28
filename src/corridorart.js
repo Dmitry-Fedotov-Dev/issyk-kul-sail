@@ -114,21 +114,30 @@ function slabAtlas() { const N = 4, S = 128, c = document.createElement('canvas'
     // вертикальные трещины-отдельности
     x.strokeStyle = 'rgba(20,18,18,.6)'; x.lineWidth = 2.5; for (let q = 0; q < 3; q++) { const sx = X0 + 15 + r() * (S - 30); x.beginPath(); x.moveTo(sx, 3); x.lineTo(sx + (r() - 0.5) * 14, S * (0.4 + r() * 0.6)); x.stroke(); }
     x.restore();
-    x.strokeStyle = '#1e1a18'; x.lineWidth = 5; x.strokeRect(X0 + 4, 4, S - 8, S - 8); }
+    }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; }
-const SL_V = CURVE + `uniform float uFar; uniform vec3 uSun; attribute vec4 aC; attribute vec4 aN; varying vec2 vUv; varying vec3 vP; varying float vL; varying float vDip;
-void main(){ vec3 dn=vec3(aN.x,0.,aN.z); float sl=aN.y; // вниз по склону (горизонталь) и крутизна
+const SL_V = CURVE + `uniform float uFar; uniform vec3 uSun; attribute vec4 aC; attribute vec4 aN; varying vec2 vUv; varying vec3 vP; varying float vL; varying float vDip; varying float vSeed;
+void main(){ vSeed=fract(aC.x*0.0137+aC.z*0.0071+aC.w*0.31); vec3 dn=vec3(aN.x,0.,aN.z); float sl=aN.y; // вниз по склону (горизонталь) и крутизна
   vec3 c=aC.xyz; if(length(c-cameraPosition)>aC.w*uFar){ gl_Position=vec4(2.,2.,2.,1.); return; } // мельче пикселя -- не рисуем
   vec3 u=normalize(vec3(cameraPosition.z-c.z,0.,c.x-cameraPosition.x)+1e-5); u=-u; // поперёк взгляда
   float side=dot(dn,u); vec3 v=normalize(vec3(0.,1.,0.)+dn*min(0.6,sl*0.35)); // заваливается вниз по склону
   vDip=clamp(side*sl,-1.2,1.2); // как наклон склона виден с этого ракурса
   vec3 p=c+u*position.x*aC.w*aN.w+v*(position.y+0.5)*aC.w*0.9; float k=floor(fract(aC.w*7.31)*4.);
   vUv=vec2((k+position.x+0.5)/4., position.y+0.5); vP=p; vec3 nn=normalize(cross(u,v)); vL=dot(normalize(dn*0.8+vec3(0.,0.6,0.)), normalize(uSun)); p.y-=curve(p); gl_Position=projectionMatrix*viewMatrix*vec4(p,1.); }`;
-const SL_F = GLSL_COMMON + `uniform sampler2D uMap; varying vec2 vUv; varying vec3 vP; varying float vL; varying float vDip;
-void main(){ float lx=fract(vUv.x*4.)-0.5; vec2 uv=vec2(vUv.x, clamp(vUv.y+lx*vDip*0.9,0.02,0.98)); // пласты идут по наклону склона
-  vec4 t=texture2D(uMap,uv); float edge=max(step(0.47,abs(lx)), step(0.965,vUv.y)+step(vUv.y,0.035));
+// силуэт -- не прямоугольник: зубчатый верх (своя ломаная у каждой плиты), сужение кверху, рваные бока; контур тушью
+// по настоящему краю. Выше снеговой линии на уступах и макушке лежит снег -- в снегу скала не темнеет пятном
+const SL_F = GLSL_COMMON + `uniform sampler2D uMap; varying vec2 vUv; varying vec3 vP; varying float vL; varying float vDip; varying float vSeed;
+float h1(float n){ return fract(sin(n*91.7+vSeed*437.1)*43758.5); }
+float nz(float x){ float i=floor(x), f=fract(x); return mix(h1(i),h1(i+1.),f*f*(3.-2.*f)); }
+void main(){ float lx=fract(vUv.x*4.)-0.5, y=vUv.y; vec2 uv=vec2(vUv.x, clamp(vUv.y+lx*vDip*0.9,0.02,0.98)); // пласты идут по наклону склона
+  float top=0.55+0.33*nz(lx*5.+vSeed*20.)+0.1*nz(lx*13.+3.)-0.25*lx*lx*2.;                 // зубчатая макушка
+  float hw=0.47-0.17*y*y-0.05*nz(y*6.+vSeed*9.);                                           // бока сужаются и рвутся
+  float sd=max(y-top, abs(lx)-hw); if(sd>0.) discard;
+  vec4 t=texture2D(uMap,uv); float fw=max(fwidth(sd),1e-4)*1.6, edge=1.-smoothstep(fw*0.6,fw*1.6,-sd);
+  float snowK=smoothstep(1850.,2150.,vP.y+(h1(7.)-0.5)*160.)*(0.45+0.55*smoothstep(top-0.22,top-0.06,y));
   float tone=vL>0.45?1.12:vL>0.1?0.82:0.55; vec3 c=t.rgb*tone*(0.55+0.55*uSunI); c=mix(c, c*vec3(0.78,0.82,1.05), step(vL,0.1)*0.6);
-  c=mix(c, vec3(0.12,0.1,0.1), edge); c=applyFog(c,length(vP-cameraPosition),vP.y); gl_FragColor=vec4(c,1.); ${END} }`;
+  c=mix(c, vec3(0.97,0.98,1.)*tone*(0.55+0.55*uSunI), snowK*0.92);
+  c=mix(c, vec3(0.12,0.1,0.1), edge*(1.-0.5*snowK)); c=applyFog(c,length(vP-cameraPosition),vP.y); gl_FragColor=vec4(c,1.); ${END} }`;
 function makeSlabs(dem, h) { let seed = 53; const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647; const C = [], Nn = [];
   const put = (x, y, sz0) => { const z = h(x, y), e = 10, gx = (h(x + e, y) - h(x - e, y)) / (2 * e), gy = (h(x, y + e) - h(x, y - e)) / (2 * e), sl = Math.hypot(gx, gy); if (sl < 0.35) return;
     const dxh = -gx / sl, dyh = -gy / sl, sz = sz0 * (0.75 + r() * 0.5); C.push(x, z - sz * 0.25, -y, sz); Nn.push(dxh, Math.min(2, sl), -dyh, 0.75 + r() * 0.55); };

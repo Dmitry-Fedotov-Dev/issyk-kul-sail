@@ -276,6 +276,12 @@ export function loadLandcover() { if (lcLoad) return; lcLoad = true; const img =
 export async function loadDem(D, hNear) {
   const img = await loadImg(D.png); const c = document.createElement('canvas'); c.width = D.W; c.height = D.H; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0);
   const d = g.getImageData(0, 0, D.W, D.H).data, H = new Float32Array(D.W * D.H); for (let i = 0; i < H.length; i++) H[i] = (d[i * 4] * 256 + d[i * 4 + 1]) / 4 - 64;
+  // В данных высоты кратны 2 м: на пологом склоне это ступени-террасы, и свет с обводкой рисовал их «квадратными
+  // скалами». Сглаживаем тремя проходами фильтра 1-4-6-4-1 по строкам и столбцам (~25 м): террасы уходят, гребни остаются
+  { const Wd = D.W, Hd = D.H, T = new Float32Array(H.length), K = [1, 4, 6, 4, 1];
+    for (let pass = 0; pass < 3; pass++) {
+      for (let j = 0; j < Hd; j++) for (let i = 0; i < Wd; i++) { let a = 0; for (let k = -2; k <= 2; k++) a += K[k + 2] * H[j * Wd + Math.min(Wd - 1, Math.max(0, i + k))]; T[j * Wd + i] = a / 16; }
+      for (let j = 0; j < Hd; j++) for (let i = 0; i < Wd; i++) { let a = 0; for (let k = -2; k <= 2; k++) a += K[k + 2] * T[Math.min(Hd - 1, Math.max(0, j + k)) * Wd + i]; H[j * Wd + i] = a / 16; } } }
   const { W, STEP, X0, Y1 } = D, Hh = D.H, X1 = X0 + (W - 1) * STEP, Y0 = Y1 - (Hh - 1) * STEP, B = 300;
   const raw = (X, Y) => { const fx = (X - X0) / STEP, fy = (Y1 - Y) / STEP, i = Math.min(W - 2, Math.max(0, fx | 0)), j = Math.min(Hh - 2, Math.max(0, fy | 0)), u = fx - i, v = fy - j, k = j * W + i;
     return (H[k] * (1 - u) + H[k + 1] * u) * (1 - v) + (H[k + W] * (1 - u) + H[k + W + 1] * u) * v; };
@@ -376,14 +382,17 @@ void main(){ vec3 N=normalize(vN); float h=vH;
   // снег держится на пологом и в кулуарах, с крутых стен осыпается -- граница рваная, языками
   // узор границы -- только от места, не от камеры: шум крупный (не рябит вдали) и не зависит от размера пикселя -- граница не моргает
   float nS=vnoise(vP.xz*0.0035)*0.7+vnoise(vP.xz*0.0013+7.)*0.3, nT=vnoise(vP.xz*0.009+3.)-0.5;
-  float snowM=smoothstep(1850.,2200.,h+nS*380.+nT*300.)*(1.-smoothstep(0.50,0.80,slS)*0.85);
+  // граница естественная: высота размыта шумом трёх масштабов (языки, пятна, рваный край), с крутизной снег редеет
+  // постепенно и порог крутизны тоже гуляет по шуму -- нет резких пятен голого камня посреди снега
+  float nE=vnoise(vP.xz*0.03+1.7)-0.5, slT=0.52+0.18*nT+0.08*nE;
+  float snowM=smoothstep(1780.,2280.,h+nS*380.+nT*300.+nE*120.)*(1.-smoothstep(slT-0.12,slT+0.3,slS)*0.75);
 #ifdef ZONE
   // высокогорье Центрального Тянь-Шаня: летом снег с ~4200 м (на северных склонах ниже), крутые стены голые -- тёмный
   // гранит и мрамор; ледники -- открытый лёд с полосами срединных морен вдоль течения, нижние языки завалены
   // серым обломочным материалом (нижний Иныльчек -- почти сплошь под щебнем)
   float glc=vG.x, deb=1.-smoothstep(1950.,2650.,h+nT*400.), nth=max(0.,-normalize(vN).z);
   c=mix(vec3(0.34,0.31,0.31), vec3(0.46,0.41,0.37), n2)*(0.85+0.3*r0); c=mix(c, vec3(0.17,0.16,0.19), smoothstep(0.26,0.55,slS)*0.85);
-  snowM=smoothstep(2550.,2850.,h+nS*320.+nT*260.+nth*300.)*(1.-smoothstep(0.30,0.52,slS+(nT+0.5)*0.12)*0.95); // с крутых стен снег сдувает -- тёмные рёбра гребней
+  snowM=smoothstep(2500.,2900.,h+nS*320.+nT*260.+nth*300.+nE*110.)*(1.-smoothstep(0.26,0.6,slS+(nT+0.5)*0.12+nE*0.08)*0.92); // с крутых стен снег сдувает -- тёмные рёбра гребней
   { vec2 fl=normalize(vG.yz+1e-4), pp=vec2(-fl.y,fl.x); float st=vnoise(vec2(dot(vP.xz,vec2(fl.x,-fl.y))*0.0007, dot(vP.xz,vec2(pp.x,-pp.y))*0.011)), mor=smoothstep(0.60,0.70,st);
     vec3 ice=mix(vec3(0.70,0.80,0.88), vec3(0.60,0.70,0.80), n2); ice=mix(ice, vec3(0.38,0.36,0.35), mor*0.85);  // срединные морены -- тёмные полосы
     ice=mix(ice, mix(vec3(0.44,0.41,0.38),vec3(0.55,0.51,0.46),n2), deb*0.9);                                // обломочный чехол языка

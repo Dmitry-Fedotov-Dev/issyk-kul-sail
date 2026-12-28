@@ -656,6 +656,7 @@ function loop(now) {
     // свет и воздух: лучи в дымке -- когда смотрим в сторону солнца (и чуть мимо него), ярче на заре и в лёгкой мгле,
     // в шторм и ночью гаснут; свечение огней -- всегда; тёплые блики и холодные тени -- днём сильнее, ночью только холод
     const day = ENV.uDay.value, st = ENV.uStorm.value, rk = ENV.uSunI.value * (1 - st) * smooth(-0.25, 0.55, f) * smooth(-0.03, 0.06, ENV.uSun.value.y) * (1 + 0.9 * ENV.uDusk.value);
+    post.setMotion(G.mode === 'menu' || quality === 0 ? 0 : 0.5); // размытие в движении: выдержка полкадра, в меню и на слабом -- нет
     post.setLight(quality > 0 ? 0.55 : 0.4, (quality > 0 ? 0.3 : 0.2) * rk, 0.6 * (0.55 + 0.45 * day) * (1 - 0.5 * st), day);
   }
   if (refl) refl.render(scene, camera, [G.water.mesh, G.sky, G.stars.mesh], quality >= 2); // зеркало -- на высшей ступени графики
