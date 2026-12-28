@@ -80,7 +80,9 @@ export function makeJetMode(A) {
     const st = document.createElement('style'); st.textContent = CSS; document.head.appendChild(st);
     const w = document.createElement('div'); w.id = 'jwrap'; w.hidden = true; w.innerHTML = '<canvas id="jcomp" title="Компас"></canvas><canvas id="jhorizon"></canvas><div id="jhud" class="hud"></div><div id="jwarn" class="hud" hidden></div><div id="jring" class="hud" hidden></div>'; $('game').appendChild(w);
     hzc = $('jhorizon'); hz = hzc.getContext('2d');
-    J = new Jet(); M = makeJet(); scene.add(M.root); M.root.visible = false;
+    J = new Jet(); const WS = {}; // поверхность воды под самолётом -- с теми же волнами, что нарисованы (у берега волна гаснет)
+    J.wh = (x, y) => (G.waves && G.waves.w.length ? G.waves.sample(x, -y, G.t, Math.min(1, Math.max(0, -G.h(x, y) / 5)), WS).h : 0);
+    M = makeJet(); scene.add(M.root); M.root.visible = false;
     rwy = findRunway(); rwy.mesh = runwayMesh(rwy); scene.add(rwy.mesh); rwy.mesh.visible = false;
     rings = course().map((p) => ({ ...p, m: ringMesh() }));
     rings.forEach((r, i) => { const a = rings[i - 1] || r, b = rings[i + 1] || r; r.m.position.set(r.X, r.Z, -r.Y); r.m.lookAt(r.X + (b.X - a.X), r.Z + (b.Z - a.Z) * 0.5, -(r.Y + (b.Y - a.Y))); }); boom = makeBoom(); trails = makeTrails();
@@ -169,7 +171,7 @@ export function makeJetMode(A) {
       else { const d = boom.dust[boom.di]; d.visible = true; d.userData.t = 0; d.userData.k = Math.min(1, J.V / 60); d.position.set(J.X + (Math.random() - 0.5) * 5, J.Z + 0.6, -J.Y + (Math.random() - 0.5) * 5); } }
     for (const d of boom.dust) if (d.visible) { d.userData.t += dt; const t = d.userData.t; d.scale.setScalar(1.5 + t * 3.5); d.position.y += dt * 1.2; d.material.opacity = Math.max(0, 0.45 * d.userData.k * (1 - t / 3)); if (t > 3) d.visible = false; }
     if (S.stopT && S.t - S.stopT > 2.5 && !F.ended) finish(wet ? 'ditch' : 'belly'); }
-  function startCrash() { const c = J.crash; F.ejT = 0; F.wreck = { X: J.X, Y: J.Y, Z: Math.max(J.Z, c.water ? 0 : J.Z), a: Math.atan2(J.f[0], J.f[1]) };
+  function startCrash() { const c = J.crash; F.ejT = 0; F.wreck = { X: J.X, Y: J.Y, Z: c.water ? 0 : Math.max(0, HG(J.X, J.Y)), a: Math.atan2(J.f[0], J.f[1]) };
     boom.t = 0; M.root.visible = false; trails.L.visible = trails.R.visible = false; const z = F.wreck.Z;
     if (!c.water) { boom.m.visible = true; boom.m.position.set(J.X, z + 2, -J.Y); boom.fire.visible = true; boom.fire.position.set(J.X, z + 3, -J.Y); }
     if (c.water && G.spray) for (let i = 0; i < 90; i++) G.spray.emit(J.X + (Math.random() - 0.5) * 10, 0.5, -J.Y + (Math.random() - 0.5) * 10, (Math.random() - 0.5) * 30 + J.f[0] * J.V * 0.15, 8 + Math.random() * 30, (Math.random() - 0.5) * 30 - J.f[1] * J.V * 0.15, 4, 1, 1);

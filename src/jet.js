@@ -26,6 +26,12 @@ const norm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] 
 const rot = (v, k, a) => { const c = Math.cos(a), s = Math.sin(a), kv = cross(k, v), kd = dot(k, v); return [v[0] * c + kv[0] * s + k[0] * kd * (1 - c), v[1] * c + kv[1] * s + k[1] * kd * (1 - c), v[2] * c + kv[2] * s + k[2] * kd * (1 - c)]; };
 const W = [0, 0, 1];
 
+// Корпус Як-130 точками (вперёд, вправо, вверх) от точки касания колёс Z -- по модели jetmodel.js (она нарисована
+// на 1.8 м выше Z): нос, низ фюзеляжа, сопла, законцовки крыла, стабилизатор, верх киля. Касание засчитывается, когда
+// поверхности (земли или воды с волнами) коснулась любая из них, а не воображаемая точка под самолётом
+const HULL = [[5.95, 0, 1.8], [4.0, 0, 1.35], [2.0, 0, 1.17], [0, 0, 1.14], [-2.6, 0, 1.22], [-4.4, 0, 1.4], [-5.7, 0.72, 1.4], [-5.7, -0.72, 1.4],
+  [0, 2.0, 1.95], [0, -2.0, 1.95], [-1.7, 5.4, 1.98], [-1.7, -5.4, 1.98], [-4.7, 2.5, 1.75], [-4.7, -2.5, 1.75], [-5.4, 0, 4.5]];
+const WHEELS = [[3.6, 0, 0], [-0.9, 1.35, 0], [-0.9, -1.35, 0]];
 export class Jet {
   constructor() { this.reset(0, 0, 0, 0, 'ground'); }
   // th -- курс (0 -- на север, по часовой), mode: 'ground' (на полосе) или 'air'
@@ -96,8 +102,16 @@ export class Jet {
     const gz = Math.max(h(this.X, this.Y), 0), agl = this.Z - gz; this.agl = agl;
     // СРПБЗ: земля близко по курсу -- «Вывод!»
     const ahead = 6; this.gpws = false; if (this.f[2] < 0.05) { const tz = this.Z + v[2] * ahead, hx = Math.max(h(this.X + v[0] * ahead, this.Y + v[1] * ahead), 0); this.gpws = tz < hx + 30 && agl < 1500; }
-    if (agl <= 0) {
-      const soft = this.gear && this.vz > -4.5 && Math.abs(phi) < 0.25 && this.f[2] > -0.12 && h(this.X, this.Y) > 0.5;
+    // касание: самая низкая точка корпуса (с шасси -- и колёс) против рельефа или воды с волнами (this.wh -- высота воды)
+    let cl = agl, wheel = false, wet = false;
+    if (agl < 8) { cl = Infinity; const f = this.f, r = this.r, u = this.u, wh = this.wh;
+      for (const pts of this.gear ? [HULL, WHEELS] : [HULL]) for (const [a, b, c] of pts) {
+        const px = this.X + f[0] * a + r[0] * b + u[0] * c, py = this.Y + f[1] * a + r[1] * b + u[1] * c, pz = this.Z + f[2] * a + r[2] * b + u[2] * c;
+        const th = h(px, py), w = th < 0 ? (wh ? wh(px, py) : 0) : -1e9, d = pz - Math.max(th, w);
+        if (d < cl) { cl = d; wheel = pts === WHEELS; wet = th < 0; } } }
+    this.clear = cl;
+    if (cl <= 0) {
+      const soft = wheel && !wet && this.gear && this.vz > -4.5 && Math.abs(phi) < 0.25 && this.f[2] > -0.12 && h(this.X, this.Y) > 0.5;
       if (soft) { this.mode = 'ground'; this.Z = gz; this.f = norm([this.f[0], this.f[1], 0]); this.u = [0, 0, 1]; this.r = cross(this.f, this.u); this.touch = { vz: this.vz, rwy: rwy(this.X, this.Y), V: this.V }; this.onRwy = this.touch.rwy; }
       else this.impact(h, rwy, gz, v);
     }
@@ -111,12 +125,12 @@ export class Jet {
   impact(h, rwy, gz, v) {
     const e = 6, nx = h(this.X - e, this.Y) - h(this.X + e, this.Y), ny = h(this.X, this.Y - e) - h(this.X, this.Y + e), water = h(this.X, this.Y) < 0;
     const n = water ? [0, 0, 1] : norm([nx, ny, 2 * e]), vn = -dot(v, n), vt = Math.sqrt(Math.max(0, this.V * this.V - vn * vn)), bank = Math.abs(this.phi), ang = Math.asin(clamp(vn / Math.max(this.V, 1), 0, 1));
-    this.Z = gz; this.thr = 0; this.max = false;
+    this.thr = 0; this.max = false;
     const okLand = !water && n[2] > 0.94 && vn < (this.gear ? 8 : 6) && bank < 0.35 && vt < 115 && this.u[2] > 0.5;
     const okWater = water && vn < 4 && bank < 0.2 && vt < 88 && this.u[2] > 0.5;
     this.crash = { water, V: this.V, vn, ang, bank, gearUp: !this.gear };
     if (okLand || okWater) { this.mode = 'slide'; this.slideK = { water, gear: this.gear, t: 0, yaw: 0 }; this.gear = false; // стойки сломаны или убраны -- дальше на брюхе
-      this.V = vt * (water ? 0.8 : 0.92); this.f = norm([this.f[0], this.f[1], 0]); this.u = [...n]; this.r = cross(this.f, this.u); return; }
+      this.Z = gz; this.V = vt * (water ? 0.8 : 0.92); this.f = norm([this.f[0], this.f[1], 0]); this.u = [...n]; this.r = cross(this.f, this.u); return; }
     this.mode = 'crash';
   }
   // скольжение на брюхе: трение (суша -- грунт и обшивка, полоса -- меньше; вода -- сопротивление растёт с квадратом

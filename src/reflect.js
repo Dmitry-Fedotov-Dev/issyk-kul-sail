@@ -25,6 +25,10 @@ export function makeReflection(renderer, U) { // U -- общие юниформ�
       tgt.subVectors(P0, look).reflect(N).negate().add(P0);
       cam.position.copy(view); cam.up.set(0, 1, 0).applyMatrix4(rot).reflect(N); cam.lookAt(tgt);
       cam.near = camera.near; cam.far = camera.far; cam.updateMatrixWorld(); cam.projectionMatrix.copy(camera.projectionMatrix);
+      // камера-зеркало видит мир отражённым по горизонтали (её «право» -- наше «лево»), поэтому сдвиг кадра вбок
+      // (меню держит озеро левее панели -- setViewOffset) ей нужен с обратным знаком; иначе половина отражения
+      // выходит за её кадр и растягивается краевым пикселем
+      cam.projectionMatrix.elements[8] *= -1;
       M.copy(T).multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse);
       // косая ближняя плоскость = плоскость воды (Ленгьел): то, что под водой, отсекается самой проекцией,
       // поэтому годится для всех материалов игры, включая свои шейдеры
