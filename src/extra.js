@@ -1,6 +1,7 @@
 // Всё, что выросло вокруг яхты: выбор снаряда, достижения, соревнования для гребных и моторных, сплав по реке,
 // движение в акватории и милиция, выбор места старта по карте (включая горы). Главный модуль вызывает отсюда крючки.
 import { KINDS as FKINDS } from './finds.js';
+import { AREAS } from './sightdata.js';
 import { merzPhase } from './merz.js';
 import { shown, BADGE } from './channel.js';
 import { drawKhanMap, khanHome, khanPick, KHAN_BOUNDS } from './khanmap.js';
@@ -315,7 +316,7 @@ export function installExtra(A) {
       box.innerHTML = '<button class="chip" data-loc="issyk"><b>Чолпон-Ата</b><small>Иссык-Куль</small></button><button class="chip" data-loc="khan"><b>Хан-Тенгри</b><small>Иныльчек</small></button>';
       $('mapinfo').before(box); for (const b of box.children) b.onclick = () => setLoc(b.dataset.loc); }
     for (const b of box.children) { b.setAttribute('aria-pressed', b.dataset.loc === mapLoc); b.disabled = false; b.title = ''; } let mz = $('mmerz'); if (!mz) { mz = document.createElement('button'); mz.id = 'mmerz'; mz.className = 'chip'; mz.innerHTML = '<b>⛵ Озеро Мерцбахера</b><small>3300 м · сразу на воду</small>'; mz.style.margin = '0 0 6px'; box.after(mz); mz.onclick = () => { startAt = { zone: 'merz', X: null, Y: null, land: false, label: 'озеро Мерцбахера' }; refreshMenu(); $('mapdlg').hidden = true; }; } mz.hidden = !WATER(); }
-  async function setLoc(l) { mapLoc = l; locUI();
+  async function setLoc(l) { mapLoc = l; locUI(); sightChips();
     if (l === 'khan') { if (!G.khan) { $('mapinfo').textContent = 'Грузим рельеф Иныльчека…'; try { await A.ensureKhan(); } catch (e) { $('mapinfo').textContent = e.message; return; } } if (!kv) kv = khanHome(); }
     mapInfo(); drawMap(); }
   function drawKhan(fast) { mapRaf = 0; const cv = $('mapcv'), r = cv.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1), w = Math.max(1, Math.round((r.width || 600) * dpr)), h = Math.round(w * 0.62);
@@ -377,7 +378,12 @@ export function installExtra(A) {
     const az = (Math.atan2(X, Y) / DEG + 360) % 360, dirs = ['С', 'СВ', 'В', 'ЮВ', 'Ю', 'ЮЗ', 'З', 'СЗ'][Math.round(az / 45) % 8];
     startAt = { X, Y, land: h > -2, label: `${d.toFixed(0)} км к ${dirs} · ${h > -2 ? `суша, ${Math.round(h + 1601)} м` : 'озеро'}` }; refreshMenu(); mapInfo(); drawMap(); }
   const mapInfo = () => { $('mshare').hidden = !startAt || startAt.zone === 'khan' || startAt.zone === 'merz'; $('mapinfo').textContent = startAt && (startAt.zone === 'khan' || startAt.zone === 'merz') === (mapLoc === 'khan') ? `Выбрано: ${startAt.label}` : mapLoc === 'khan' ? 'Нажмите на карту гор — там начнёте (на склоне вертолёт — в висении, самолёт — в воздухе). Два пальца или колесо — приблизить, вблизи горизонтали гуще.' : 'Нажмите на карту. Оранжевая точка — Чолпон-Ата. Два пальца или колесо — приблизить.'; };
-  function openMap() { const g = G.far.userData.grid; $('mapdlg').hidden = false; if (!mv.cx) { mv.cx = g.W / 2; mv.cy = g.H / 2; } if (startAt && (startAt.zone === 'khan' || startAt.zone === 'merz')) mapLoc = 'khan'; locUI(); if (mapLoc === 'khan') { setLoc('khan'); } else { mapInfo(); drawMap(); }
+  // достопримечательности -- кнопками под картой: выбрал -- старт рядом (sights.js startFor)
+  function sightChips() { if (!G.sights) return; let box = $('msights'); if (!box) { box = document.createElement('div'); box.id = 'msights'; box.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 4px'; $('mapwrap').after(box); }
+    box.hidden = mapLoc === 'khan'; const sg = G.sights;
+    box.innerHTML = '<div style="flex:1 1 100%;font-weight:700;font-size:13px;opacity:.85">Достопримечательности — старт рядом</div>' + sg.list.map((s) => `<button class="chip" data-sg="${s.id}" aria-pressed="${!!(startAt && startAt.sight === s.id)}" style="flex:1 1 150px;padding:6px 10px"><b style="font-size:13px">${sg.seen.has(s.id) ? '✓ ' : ''}${s.name}</b><small>${AREAS[s.area]}</small></button>`).join('');
+    box.onclick = (e) => { const b = e.target.closest('[data-sg]'); if (!b) return; const s = sg.list.find((q) => q.id === b.dataset.sg), at = s && sg.startFor(s); if (!at) { toast('Сюда старт не найден'); return; } startAt = at; audio.tick && audio.tick(); refreshMenu(); mapInfo(); drawMap(); sightChips(); }; }
+  function openMap() { const g = G.far.userData.grid; $('mapdlg').hidden = false; sightChips(); if (!mv.cx) { mv.cx = g.W / 2; mv.cy = g.H / 2; } if (startAt && (startAt.zone === 'khan' || startAt.zone === 'merz')) mapLoc = 'khan'; locUI(); if (mapLoc === 'khan') { setLoc('khan'); } else { mapInfo(); drawMap(); }
     const cv = $('mapcv'); if (cv.dataset.wired) return; cv.dataset.wired = '1';
     const pt = (e) => { const r = cv.getBoundingClientRect(); return { x: e.clientX, y: e.clientY, px: (e.clientX - r.left) / r.width, py: (e.clientY - r.top) / r.height }; };
     cv.addEventListener('pointerdown', (e) => { e.preventDefault(); try { cv.setPointerCapture(e.pointerId); } catch (err) { /* без захвата -- жест закончится, когда палец уйдёт */ }

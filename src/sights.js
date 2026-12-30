@@ -139,5 +139,13 @@ export function makeSights({ G, scene, camera, store, toast, audio, ach, $ }) {
   // цели для подзорной трубы: точка -- середина модели
   const spy = () => list.map((s) => ({ id: 'sg:' + s.id, cat: 'Достопримечательности', name: s.name, X: s.X, Y: s.Y, y: s.h0 + Math.min(40, s.size * 0.15), size: s.size, rare: 2, far: 22000 }));
   const html = () => Object.entries(AREAS).map(([a, n]) => `<div class="ja coll"><b>${n}</b><span>${list.filter((s) => s.area === a).map((s) => (seen.has(s.id) ? s.name : '???')).join(' · ')}</span></div>`).join('');
-  return { update, spy, html, list, seen, _visit: visit };
+  // старт из меню у достопримечательности: лодка -- в ближайшей воде; если место далеко от берега (Каракол, ущелья),
+  // Дымок сразу стоит пешком в 60 м от него, лицом к нему, а лодка ждёт у берега
+  function startFor(s) {
+    let w = null; for (let r = 60; r <= 30000 && !w; r += r < 2000 ? 40 : 150) { const n = Math.max(24, Math.min(160, Math.round(r / 25))); for (let k = 0; k < n; k++) { const a = (k / n) * 6.283, x = s.X + Math.cos(a) * r, y = s.Y + Math.sin(a) * r; if (G.h(x, y) < -3) { w = { X: x, Y: y, r }; break; } } }
+    if (!w) return null; const at = { X: w.X, Y: w.Y, land: false, label: `у «${s.name}»`, sight: s.id };
+    if (w.r > 700) { const dx = w.X - s.X, dy = w.Y - s.Y, L = Math.hypot(dx, dy); let fx = s.X + (dx / L) * 60, fy = s.Y + (dy / L) * 60;
+      for (let k = 0; k < 20 && G.h(fx, fy) < 1; k++) { fx -= (dx / L) * 5; fy -= (dy / L) * 5; } at.foot = { X: fx, Y: fy, th: Math.atan2(s.X - fx, s.Y - fy) }; }
+    return at; }
+  return { update, spy, html, list, seen, startFor, _visit: visit };
 }

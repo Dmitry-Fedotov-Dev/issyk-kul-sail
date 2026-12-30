@@ -306,6 +306,8 @@ function startFree() {
   G.mode = 'free'; G.race = null; showGame(true); setRivals(false); $('race').hidden = true;
   const Y0 = G.shore.pierY - 70; placeBoat(G.player, 22, Y0, openWaterHeading(22, Y0), 1.2);
   G.free = { done: {}, dist: 0, max: 0, t: 0 }; G.camYaw = G.player.b.th; resetView(); X.onFree();
+  // старт у достопримечательности вдали от воды: лодка ждёт у берега, Дымок -- сразу пешком у места
+  const at = X.startAt; if (at && at.foot && FT) { const b = G.player.b; b.vx = b.vy = 0; FT.start({ ...boatAdapter(G), canExit: () => ({ ok: true }), exitPoint: () => ({ ...at.foot }) }); }
 }
 function goal(k) { X.ach(k); }
 
