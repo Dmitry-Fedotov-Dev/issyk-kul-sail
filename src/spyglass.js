@@ -39,6 +39,7 @@ export function makeSpyglass({ G, camera, post, audio, store, ach, $, extra }) {
     const mid = RIVER.x.length >> 1;
     for (const [id, name, X, Y, size] of [['t_cholpon', 'Чолпон-Ата', 0, 1500, 900], ['t_balykchy', 'Балыкчы', -73700, -21000, 1500], ['t_karakol', 'Каракол', 107300, -17800, 1500], ['gorge', 'Ущелье Чон-Ак-Суу', RIVER.x[mid], RIVER.y[mid], 900]])
       fixed.push({ id, cat: 'Берега', name, X, Y, y: Math.max(0, G.h(X, Y)) + 20, size, rare: 1 });
+    if (G.sights) for (const t of G.sights.spy()) fixed.push(t); // достопримечательности (sights.js)
     return fixed;
   }
   // все цели в этот момент: неподвижные + суда (трафик, соперники, другие игроки) + флаг клуба и мыс

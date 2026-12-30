@@ -3,6 +3,7 @@ import { TRAILS, RIVERS } from './trails.js';
 import { makeMinimap, rangeTxt } from './minimap.js';
 import { makeFootMode, paraAdapter, boatAdapter } from './footmode.js';
 import { makeFinds } from './finds.js';
+import { makeSights } from './sights.js';
 import { makeJetMode } from './jetmode.js';
 import { makeBeach } from './beach.js';
 import { Boat, Wind, Waves, PRESETS, DEG, KN, clamp, wrapPi, smooth, pointOfSail, aiControl } from './sim.js';
@@ -152,6 +153,7 @@ async function init() {
   G.buildCorridor = () => { if (!G.corridor) G.corridor = makeCorridorArt(scene, dem, dem.h); if (!G.jailoo) G.jailoo = makeJailoo({ G, scene, camera, toast, ach: X.ach, store }); }; // река Кургак-Сая и джайлоо: в меню их не видно -- строим при выходе в игру
   const basin = analyzeBasinAsync(far.userData.grid, lake).then((bs) => G.clouds.setBasin(bs)); // облака: озеро, берега, ущелья -- в потоке
   await loadStep(78, 'Готовим берег и снаряды…');
+  await late('достопримечательности', () => { G.sights = makeSights({ G, scene, camera, store, toast, audio, ach: X.ach, $ }); });
   await late('подзорную трубу', () => { SPY = makeSpyglass({ G, camera, post, audio, store, ach: X.ach, $, extra: X }); SPY.renderAtlas(); });
   await late('пляж', () => { G.beach = makeBeach({ G, scene, camera, audio, toast }); G.finds = makeFinds({ G, scene, camera, beach: G.beach, audio, toast, store, ach: X.ach, onTake: (k) => FT && FT.found(k) }); });
   await late('пеший режим', () => { FT = makeFootMode({ G, scene, camera, $, input, audio, toast, TOUCH, beach: G.beach, store, ach: X.ach, finds: G.finds }); $('bfoot').onclick = () => footKey(); $('rfoot').onclick = () => footKey(); });
@@ -633,6 +635,7 @@ function loop(now) {
   if (G.merz && G.inKhan) G.merz.update(dt, { X: camera.position.x, Y: -camera.position.z }, audio, G.spray, null, G.wind, null); // озеро Мерцбахера: прорыв по часам // камера в районе Хан-Тенгри: облака выше и реже
   lodTick(dt);   if (G.jailoo) G.jailoo.update(dt, G.t); G.clouds.update(dt, camera, { cover: Math.min(1, Math.max(0, (ENV.uCover.value + 0.62) / 1.48)) * (G.inKhan ? 0.55 : 1), storm: ENV.uStorm.value, cirrus: ENV.uCirrus.value, wind: G.wind, clock: G.clock, preset: G.preset, baseUp: G.inKhan ? 2300 : 0 }); // облачность погоды (-0.62..0.86) -> 0..1; пресет -- какой ветер (улан, санташ, бриз)
   if (G.beach) G.beachHint = G.beach.update(dt, FT && FT.on ? FT.state : null);
+  if (G.sights) G.sights.update(dt);
   if (G.finds && G.mode !== 'menu') G.finds.update(dt, FT && FT.on && !FT.state.swim && FT.state.st !== 'dis' ? FT.state : null, G.beach.dayN, FT ? FT.magnet : 1.2);
   beachSound(dt, b);
   sunL.target.position.set(b.X, b.base || 0, -b.Y); sunL.position.set(b.X + LIGHT.x * 30, (b.base || 0) + LIGHT.y * 30, -b.Y + LIGHT.z * 30);
